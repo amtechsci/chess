@@ -710,6 +710,8 @@ class _GameScreenState extends State<GameScreen> {
     }
 
     final isMyTurn = (_engine.activeColor == _myColor);
+    // Short screens get slimmer player cards so the board can be bigger.
+    final compact = MediaQuery.sizeOf(context).height < 720;
 
     return PopScope(
       canPop: _engine.isGameOver,
@@ -761,7 +763,10 @@ class _GameScreenState extends State<GameScreen> {
               icon: const Icon(Icons.palette_outlined),
               tooltip: 'Board Theme',
               onSelected: (theme) => setState(() => _theme = theme),
-              itemBuilder: (ctx) => BoardThemeData.allThemes.map((t) {
+              itemBuilder: (ctx) => BoardThemeData.allThemes
+                  // Only boards the player owns; the rest are sold in the shop.
+                  .where((t) => t.price == 0 || AuthService().currentUser.unlockedThemes.contains(t.id))
+                  .map((t) {
                 return PopupMenuItem(
                   value: t,
                   child: Row(
@@ -792,6 +797,13 @@ class _GameScreenState extends State<GameScreen> {
       body: SafeArea(
         child: Column(
           children: [
+            // Players and board stay together as one group, centred in the
+            // space above the move list, so tall phones show no empty bands
+            // between the clocks and the board.
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
             // Top Player Clock
             ChessClockWidget(
               playerName: topName,
@@ -801,6 +813,7 @@ class _GameScreenState extends State<GameScreen> {
               capturedPieces: topColor == PieceColor.white ? _capturedByWhite : _capturedByBlack,
               materialAdvantage: _calculateMaterialAdvantage(topColor),
               isTop: true,
+              compact: compact,
               showTimer: widget.mode != GameMode.vsBot && widget.initialTimeSeconds > 0,
             ),
 
@@ -871,11 +884,13 @@ class _GameScreenState extends State<GameScreen> {
               ),
             ),
 
-            // Chessboard
-            Expanded(
+            // Chessboard: as large as the space allows, always square.
+            Flexible(
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                child: ChessboardWidget(
+                padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 10, vertical: 4),
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: ChessboardWidget(
                   engine: _engine,
                   theme: _theme,
                   isFlipped: _isFlipped,
@@ -885,6 +900,7 @@ class _GameScreenState extends State<GameScreen> {
                   mistakeSquare: _mistakeSquare,
                   onSquareTapped: _onSquareTapped,
                   onPieceDropped: _onPieceDropped,
+                ),
                 ),
               ),
             ),
@@ -898,7 +914,11 @@ class _GameScreenState extends State<GameScreen> {
               capturedPieces: bottomColor == PieceColor.white ? _capturedByWhite : _capturedByBlack,
               materialAdvantage: _calculateMaterialAdvantage(bottomColor),
               isTop: false,
+              compact: compact,
               showTimer: widget.mode != GameMode.vsBot && widget.initialTimeSeconds > 0,
+            ),
+                ],
+              ),
             ),
 
             // Move notation ribbon

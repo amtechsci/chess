@@ -1012,6 +1012,9 @@ class _PlayTabState extends State<PlayTab> {
         return Scaffold(
           backgroundColor: const Color(0xFF0A0F1A),
           body: Stack(
+            // Fill the whole tab, so the background never stops short of the
+            // bottom bar on tall phones.
+            fit: StackFit.expand,
             children: [
               // 1. Background Chess Poster Image
               Positioned.fill(
@@ -1040,10 +1043,21 @@ class _PlayTabState extends State<PlayTab> {
 
               // 3. Main Stage Content
               SafeArea(
-                child: SingleChildScrollView(
+                child: LayoutBuilder(
+                  builder: (context, viewport) {
+                    final topPad = screenH < 700 ? 4.0 : 8.0;
+                    final bottomPad = screenH < 700 ? 12.0 : 18.0;
+                    return SingleChildScrollView(
                   physics: const BouncingScrollPhysics(),
-                  padding: EdgeInsets.fromLTRB(12, screenH < 700 ? 4 : 8, 12, screenH < 700 ? 12 : 18),
-                  child: Column(
+                  padding: EdgeInsets.fromLTRB(12, topPad, 12, bottomPad),
+                  child: ConstrainedBox(
+                    // On tall screens, spread the sections over the full
+                    // height so the battle buttons sit just above the bottom bar.
+                    constraints: BoxConstraints(
+                      minHeight: (viewport.maxHeight - topPad - bottomPad).clamp(0.0, double.infinity),
+                    ),
+                    child: Column(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       // SECTION 1: Elo Division Header & Action Bar
@@ -1525,6 +1539,9 @@ class _PlayTabState extends State<PlayTab> {
                       ),
                     ],
                   ),
+                  ),
+                    );
+                  },
                 ),
               ),
             ],

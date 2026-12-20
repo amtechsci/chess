@@ -12,6 +12,9 @@ class ChessClockWidget extends StatelessWidget {
   final bool isTop;
   final bool showTimer;
 
+  /// Slimmer card for short screens, so the board gets more room.
+  final bool compact;
+
   const ChessClockWidget({
     super.key,
     required this.playerName,
@@ -22,6 +25,7 @@ class ChessClockWidget extends StatelessWidget {
     this.materialAdvantage = 0,
     this.isTop = false,
     this.showTimer = true,
+    this.compact = false,
   });
 
   String _formatTime(int totalSeconds) {
@@ -36,8 +40,8 @@ class ChessClockWidget extends StatelessWidget {
     final isLowTime = showTimer && secondsRemaining <= 30 && secondsRemaining > 0;
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      margin: EdgeInsets.symmetric(horizontal: compact ? 10 : 16, vertical: compact ? 3 : 6),
+      padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 14, vertical: compact ? 6 : 10),
       decoration: BoxDecoration(
         color: isActive ? const Color(0xFF2B323D) : const Color(0xFF1E232B),
         borderRadius: BorderRadius.circular(12),
@@ -110,8 +114,8 @@ class ChessClockWidget extends StatelessWidget {
                         child: Row(
                           children: capturedPieces.take(8).map((p) {
                             return Padding(
-                              padding: const EdgeInsets.only(right: 2),
-                              child: PieceWidget(piece: p, size: 14),
+                              padding: const EdgeInsets.only(right: 1),
+                              child: PieceWidget(piece: p, size: 18),
                             );
                           }).toList(),
                         ),
