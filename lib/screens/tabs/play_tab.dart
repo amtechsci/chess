@@ -5,6 +5,7 @@ import '../../bot/chess_bot.dart';
 import '../../engine/chess_piece.dart';
 import '../../models/elo_division.dart';
 import '../../models/online_persona.dart';
+import '../../models/user_profile.dart';
 import '../../services/auth_service.dart';
 import '../../widgets/buttons/clash_button.dart';
 import '../../widgets/isometric_arena_widget.dart';
@@ -46,8 +47,37 @@ class PlayTab extends StatefulWidget {
   State<PlayTab> createState() => _PlayTabState();
 }
 
+/// Text under the Play tab chest: time left, or Open! when it's ready.
+String chestCountdownLabel(DateTime? readyAt, {DateTime? now}) {
+  if (readyAt == null) return 'Open!';
+  final left = readyAt.difference(now ?? DateTime.now());
+  if (left.inSeconds <= 0) return 'Open!';
+  final hours = left.inHours;
+  final minutes = left.inMinutes % 60;
+  if (hours > 0) return '${hours}h ${minutes}m';
+  return '${max(1, left.inMinutes)}m';
+}
+
 class _PlayTabState extends State<PlayTab> {
   SelectedBattleMode _currentMode = SelectedBattleMode.onlineBlitz;
+
+  // Keeps the chest countdown on the Play tab up to date.
+  Timer? _chestTicker;
+  bool _claimingChest = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _chestTicker = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _chestTicker?.cancel();
+    super.dispose();
+  }
 
   void _launchSelectedMode() {
     switch (_currentMode) {
@@ -901,7 +931,34 @@ class _PlayTabState extends State<PlayTab> {
     );
   }
 
-  void _claimTimedChest() {
+  Future<void> _claimTimedChest() async {
+    if (_claimingChest) return;
+    final auth = AuthService();
+    final readyAt = auth.currentUser.chestReadyAt();
+    if (readyAt != null) {
+      _showChestLockedDialog(readyAt);
+      return;
+    }
+
+    setState(() => _claimingChest = true);
+    final result = await auth.claimChest();
+    if (!mounted) return;
+    setState(() => _claimingChest = false);
+
+    if (!result.claimed) {
+      if (result.nextChestAt != null) {
+        _showChestLockedDialog(result.nextChestAt!);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.error ?? 'The chest could not be opened. Try again.'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+      return;
+    }
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -913,27 +970,48 @@ class _PlayTabState extends State<PlayTab> {
             Text('Daily Chest Rewards', style: TextStyle(color: Colors.white, fontSize: 17)),
           ],
         ),
-        content: const Column(
+        content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Free Chest Unlocked!', style: TextStyle(color: Color(0xFF2ED573), fontWeight: FontWeight.bold)),
-            SizedBox(height: 6),
-            Text('+100 Gold Coins 🪙\n+10 Gems 💎\n+20 Clan XP ⭐', style: TextStyle(color: Colors.white, fontSize: 14)),
+            const Text('Chest opened!', style: TextStyle(color: Color(0xFF2ED573), fontWeight: FontWeight.bold)),
+            const SizedBox(height: 6),
+            Text('+${result.coins} Gold Coins 🪙\n+${result.gems} Gems 💎', style: const TextStyle(color: Colors.white, fontSize: 14)),
+            const SizedBox(height: 8),
+            Text('Your next chest unlocks in ${UserProfile.chestCooldown.inHours} hours.', style: const TextStyle(color: Colors.white54, fontSize: 12)),
           ],
         ),
         actions: [
           ElevatedButton(
-            onPressed: () {
-              AuthService().addCoins(100);
-              AuthService().addGems(10);
-              Navigator.of(ctx).pop();
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Rewards Claimed! +100 Coins, +10 Gems'), backgroundColor: Color(0xFF2ED573)),
-              );
-            },
+            onPressed: () => Navigator.of(ctx).pop(),
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2ED573)),
-            child: const Text('CLAIM', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+            child: const Text('NICE', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showChestLockedDialog(DateTime readyAt) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF141A28),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Row(
+          children: [
+            Text('🔒 '),
+            Text('Chest Locked', style: TextStyle(color: Colors.white, fontSize: 17)),
+          ],
+        ),
+        content: Text(
+          'Your next free chest opens in ${chestCountdownLabel(readyAt)}.\nCome back then for +${UserProfile.chestCoins} coins and +${UserProfile.chestGems} gems.',
+          style: const TextStyle(color: Colors.white70, fontSize: 14),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('OK', style: TextStyle(color: Color(0xFFFFD700))),
           ),
         ],
       ),
@@ -1226,8 +1304,8 @@ class _PlayTabState extends State<PlayTab> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               _buildSideActionBadge(
-                                icon: '🔒',
-                                label: '14h 33m',
+                                icon: user.canClaimChest() ? '🎁' : '🔒',
+                                label: chestCountdownLabel(user.chestReadyAt()),
                                 color: const Color(0xFFFFD700),
                                 onTap: _claimTimedChest,
                               ),

@@ -1,6 +1,27 @@
 import 'dart:convert';
 
+/// Coins and XP paid for one game that only the phone saw (vs the bot).
+class PracticeReward {
+  final int coins;
+  final int xp;
+  const PracticeReward({required this.coins, required this.xp});
+
+  static const none = PracticeReward(coins: 0, xp: 0);
+
+  bool get isNone => coins == 0 && xp == 0;
+}
+
 class UserProfile {
+  /// The Play tab chest opens once per this window. The server checks the
+  /// same window, so a signed-in player cannot claim it more often.
+  static const Duration chestCooldown = Duration(hours: 24);
+  static const int chestCoins = 100;
+  static const int chestGems = 10;
+
+  /// Bot games are unrated. They pay practice coins and XP for this many
+  /// games a day (UTC), the same limit the server uses.
+  static const int practiceRewardsPerDay = 10;
+
   final String id;
   String name;
   String phoneNumber;
@@ -23,6 +44,9 @@ class UserProfile {
   List<int> eloHistory;
   bool isGuest;
   String? clubId;
+  int lastChestClaimAt; // milliseconds since epoch, 0 = never
+  String practiceRewardDay; // UTC yyyy-mm-dd
+  int practiceRewardsToday;
 
   UserProfile({
     required this.id,
@@ -47,6 +71,9 @@ class UserProfile {
     List<int>? eloHistory,
     this.isGuest = true,
     this.clubId,
+    this.lastChestClaimAt = 0,
+    this.practiceRewardDay = '',
+    this.practiceRewardsToday = 0,
   })  : unlockedThemes = unlockedThemes ?? ['emerald_green'],
         unlockedPieceSets = unlockedPieceSets ?? ['classic_staunton'],
         eloHistory = eloHistory ?? [1150, 1170, 1160, 1185, 1200];
@@ -175,6 +202,54 @@ class UserProfile {
     }
   }
 
+  /// Records an unrated game against the bot. Rating, wins, losses, draws and
+  /// streaks stay as they are; only practice coins and XP are paid, up to
+  /// [practiceRewardsPerDay] games a day.
+  PracticeReward recordPracticeGame({required bool isWin, required bool isDraw, DateTime? now}) {
+    final day = (now ?? DateTime.now()).toUtc().toIso8601String().substring(0, 10);
+    if (practiceRewardDay != day) {
+      practiceRewardDay = day;
+      practiceRewardsToday = 0;
+    }
+    if (practiceRewardsToday >= practiceRewardsPerDay) return PracticeReward.none;
+    final reward = practiceRewardFor(isWin: isWin, isDraw: isDraw);
+    practiceRewardsToday++;
+    coins += reward.coins;
+    xp += reward.xp;
+    return reward;
+  }
+
+  static PracticeReward practiceRewardFor({required bool isWin, required bool isDraw}) {
+    if (isWin) return const PracticeReward(coins: 100, xp: 80);
+    if (isDraw) return const PracticeReward(coins: 30, xp: 30);
+    return const PracticeReward(coins: 10, xp: 15);
+  }
+
+  int get practiceRewardsLeftToday {
+    final day = DateTime.now().toUtc().toIso8601String().substring(0, 10);
+    if (practiceRewardDay != day) return practiceRewardsPerDay;
+    return (practiceRewardsPerDay - practiceRewardsToday).clamp(0, practiceRewardsPerDay);
+  }
+
+  /// When the Play tab chest can next be opened, or null if it is ready now.
+  DateTime? chestReadyAt({DateTime? now}) {
+    if (lastChestClaimAt <= 0) return null;
+    final readyAt = DateTime.fromMillisecondsSinceEpoch(lastChestClaimAt).add(chestCooldown);
+    return readyAt.isAfter(now ?? DateTime.now()) ? readyAt : null;
+  }
+
+  bool canClaimChest({DateTime? now}) => chestReadyAt(now: now) == null;
+
+  /// Opens the chest on this phone only. Used when there is no server account.
+  bool claimChestLocally({DateTime? now}) {
+    final at = now ?? DateTime.now();
+    if (!canClaimChest(now: at)) return false;
+    coins += chestCoins;
+    gems += chestGems;
+    lastChestClaimAt = at.millisecondsSinceEpoch;
+    return true;
+  }
+
   void awardPuzzle({int coinsReward = 150, int xpReward = 50}) {
     coins += coinsReward;
     xp += xpReward;
@@ -211,6 +286,9 @@ class UserProfile {
       'eloHistory': eloHistory,
       'isGuest': isGuest,
       'clubId': clubId,
+      'lastChestClaimAt': lastChestClaimAt,
+      'practiceRewardDay': practiceRewardDay,
+      'practiceRewardsToday': practiceRewardsToday,
     };
   }
 
@@ -238,6 +316,9 @@ class UserProfile {
       eloHistory: (map['eloHistory'] as List<dynamic>?)?.map((e) => (e as num).toInt()).toList() ?? [1150, 1170, 1160, 1185, 1200],
       isGuest: map['isGuest'] ?? (map['phoneNumber'] == null || (map['phoneNumber'] as String).isEmpty),
       clubId: map['clubId'],
+      lastChestClaimAt: (map['lastChestClaimAt'] as num?)?.toInt() ?? 0,
+      practiceRewardDay: map['practiceRewardDay'] as String? ?? '',
+      practiceRewardsToday: (map['practiceRewardsToday'] as num?)?.toInt() ?? 0,
     );
   }
 
