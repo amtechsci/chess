@@ -121,7 +121,7 @@ void main() {
 
       // Initial tab is Play tab (Index 2)
       expect(find.text('Grandmaster Citadel'), findsWidgets);
-      expect(find.text('Daily Puzzle • Mate in 1'), findsOneWidget);
+      expect(find.textContaining('Daily Puzzle • '), findsOneWidget);
 
       // Tab 0: Shop
       await tester.tap(find.text('Shop'));

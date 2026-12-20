@@ -8,6 +8,7 @@ import 'game_screen.dart';
 import 'online_lobby_screen.dart';
 import 'inventory_screen.dart';
 import 'daily_puzzle_screen.dart';
+import '../services/daily_puzzle_service.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -438,11 +439,11 @@ class _HomeScreenState extends State<HomeScreen> {
                               child: const Icon(Icons.extension_rounded, color: Color(0xFF00D2D3), size: 28),
                             ),
                             const SizedBox(width: 14),
-                            const Expanded(
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Row(
+                                  const Row(
                                     children: [
                                       Text(
                                         'DAILY CHESS PUZZLE',
@@ -457,10 +458,10 @@ class _HomeScreenState extends State<HomeScreen> {
                                       Text('⭐', style: TextStyle(fontSize: 12)),
                                     ],
                                   ),
-                                  SizedBox(height: 3),
+                                  const SizedBox(height: 3),
                                   Text(
-                                    'White to Move: Mate in 1! Win 150 Coins',
-                                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                                    '${DailyPuzzleService().todaysPuzzle.title}. Win 150 coins',
+                                    style: const TextStyle(color: Colors.white70, fontSize: 12),
                                   ),
                                 ],
                               ),
