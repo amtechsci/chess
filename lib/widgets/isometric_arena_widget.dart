@@ -1,6 +1,8 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
+import '../engine/chess_piece.dart';
 import '../models/elo_division.dart';
+import 'piece_widget.dart';
 
 class IsometricArenaWidget extends StatefulWidget {
   final int currentTrophies;
@@ -88,16 +90,14 @@ class _IsometricArenaWidgetState extends State<IsometricArenaWidget>
                             ),
                           ],
                         ),
-                        child: const Text(
-                          '♚',
-                          style: TextStyle(
-                            fontSize: 38,
-                            color: Color(0xFFFFD700),
-                            shadows: [
-                              Shadow(color: Color(0xFFB8860B), offset: Offset(2, 3), blurRadius: 4),
-                              Shadow(color: Colors.black54, offset: Offset(3, 4), blurRadius: 6),
-                            ],
-                          ),
+                        // Drawn piece instead of a font symbol, so it looks the
+                        // same on every phone and in the browser.
+                        child: const PieceWidget(
+                          piece: ChessPiece(type: PieceType.king, color: PieceColor.white),
+                          size: 44,
+                          fillColor: Color(0xFFFFD34D),
+                          outlineColor: Color(0xFF7A5200),
+                          detailColor: Color(0xFF7A5200),
                         ),
                       ),
                     ),
@@ -118,19 +118,12 @@ class _IsometricArenaWidgetState extends State<IsometricArenaWidget>
                             ),
                           ],
                         ),
-                        child: Transform.flip(
-                          flipX: true,
-                          child: const Text(
-                            '♞',
-                            style: TextStyle(
-                              fontSize: 34,
-                              color: Color(0xFFE0E0E0),
-                              shadows: [
-                                Shadow(color: Color(0xFF708090), offset: Offset(2, 3), blurRadius: 4),
-                                Shadow(color: Colors.black54, offset: Offset(3, 4), blurRadius: 6),
-                              ],
-                            ),
-                          ),
+                        child: const PieceWidget(
+                          piece: ChessPiece(type: PieceType.knight, color: PieceColor.white),
+                          size: 40,
+                          fillColor: Color(0xFFE6EAEE),
+                          outlineColor: Color(0xFF4A5560),
+                          detailColor: Color(0xFF4A5560),
                         ),
                       ),
                     ),
