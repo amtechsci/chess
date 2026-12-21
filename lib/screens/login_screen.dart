@@ -11,14 +11,14 @@ class LoginScreen extends StatefulWidget {
 class _LoginScreenState extends State<LoginScreen> {
   final AuthService _auth = AuthService();
   final TextEditingController _nameCtrl = TextEditingController(text: 'Player');
-  final TextEditingController _phoneCtrl = TextEditingController(text: '+91 98765 43210');
+  final TextEditingController _phoneCtrl = TextEditingController();
   final TextEditingController _otpCtrl = TextEditingController();
 
   bool _isOtpSent = false;
-  String _demoOtp = '1234';
+  String? _devCode;
   bool _isLoading = false;
 
-  void _handleSendOtp() {
+  Future<void> _handleSendOtp() async {
     final phone = _phoneCtrl.text.trim();
     if (phone.length < 6) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -27,31 +27,37 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    final otp = _auth.sendDemoOtp(phone);
+    setState(() => _isLoading = true);
+    final result = await _auth.requestOtp(phone);
+    if (!mounted) return;
     setState(() {
-      _demoOtp = otp;
-      _isOtpSent = true;
-      _otpCtrl.text = otp; // Auto-fill demo OTP for convenience
+      _isLoading = false;
+      if (result.sent) {
+        _isOtpSent = true;
+        _devCode = result.devCode;
+        _otpCtrl.text = result.devCode ?? '';
+      }
     });
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Demo OTP sent: $otp'),
-        backgroundColor: const Color(0xFF2ED573),
+        content: Text(result.sent ? 'We sent a code to $phone' : (result.error ?? 'Could not send the code.')),
+        backgroundColor: result.sent ? const Color(0xFF2ED573) : Colors.redAccent,
       ),
     );
   }
 
   Future<void> _handleVerifyOtp() async {
     setState(() => _isLoading = true);
-    final ok = await _auth.verifyDemoOtp(
+    final error = await _auth.verifyOtp(
       phoneNumber: _phoneCtrl.text,
       otp: _otpCtrl.text,
       name: _nameCtrl.text,
     );
+    if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (ok && mounted) {
+    if (error == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Welcome! Successfully logged in.'),
@@ -59,10 +65,10 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       );
       Navigator.of(context).pop(true);
-    } else if (mounted) {
+    } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Invalid OTP! Please use demo OTP: 1234'),
+        SnackBar(
+          content: Text(error),
           backgroundColor: Colors.redAccent,
         ),
       );
@@ -117,7 +123,7 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 6),
             Text(
               _isOtpSent
-                  ? 'Enter the 4-digit demo verification code'
+                  ? 'Enter the 6-digit code we texted you'
                   : 'Enter your mobile number to save your stats, level & rating',
               style: const TextStyle(color: Colors.white60, fontSize: 13),
               textAlign: TextAlign.center,
@@ -149,7 +155,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   labelText: 'Mobile Number',
                   labelStyle: const TextStyle(color: Colors.white60),
                   prefixIcon: const Icon(Icons.phone_iphone, color: Color(0xFF2ED573)),
-                  helperText: 'Demo OTP will be generated immediately',
+                  helperText: 'We text you a 6-digit code',
                   helperStyle: const TextStyle(color: Colors.white38, fontSize: 11),
                   filled: true,
                   fillColor: const Color(0xFF14181F),
@@ -159,7 +165,7 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 22),
 
               ElevatedButton(
-                onPressed: _handleSendOtp,
+                onPressed: _isLoading ? null : _handleSendOtp,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: const Color(0xFF2ED573),
                   foregroundColor: Colors.black,
@@ -167,7 +173,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
                 child: const Text(
-                  'Get Demo OTP',
+                  'Send Code',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
                 ),
               ),
@@ -186,7 +192,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     const Icon(Icons.info_outline, color: Color(0xFF2ED573), size: 18),
                     const SizedBox(width: 8),
                     Text(
-                      'Demo OTP: $_demoOtp',
+                      _devCode != null ? 'Test server code: $_devCode' : 'Code sent by SMS',
                       style: const TextStyle(
                         color: Color(0xFF2ED573),
                         fontWeight: FontWeight.bold,
@@ -204,7 +210,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 controller: _otpCtrl,
                 keyboardType: TextInputType.number,
                 textAlign: TextAlign.center,
-                maxLength: 4,
+                maxLength: 6,
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 22,
@@ -213,7 +219,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 decoration: InputDecoration(
                   counterText: '',
-                  hintText: '1234',
+                  hintText: '••••••',
                   hintStyle: const TextStyle(color: Colors.white24, letterSpacing: 10),
                   filled: true,
                   fillColor: const Color(0xFF14181F),

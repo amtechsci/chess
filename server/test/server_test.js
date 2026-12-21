@@ -12,6 +12,10 @@ const serverProc = spawn('node', ['server.js'], {
     DB_NAME: 'chess_db_test',
     CHEST_COOLDOWN_MS: '1500',
     PRACTICE_REWARDS_PER_DAY: '3',
+    OTP_DEV_MODE: '1',
+    OTP_RESEND_MS: '0',
+    OTP_WEBHOOK_URL: '',
+    NODE_ENV: 'test',
   },
 });
 
@@ -88,17 +92,46 @@ async function runTest() {
     serverProc.stdout.on('data', onData);
   });
 
-  const wrongOtp = await post('/api/auth/login', { phoneNumber: '555123', otp: '0000' });
-  assert.strictEqual(wrongOtp.status, 400);
-  console.log('✓ Demo OTP rejects a wrong code');
+  const noCode = await post('/api/auth/login', { phoneNumber: '555123', otp: '1234' });
+  assert.strictEqual(noCode.status, 400);
+  console.log('✓ The old fixed code 1234 no longer signs anyone in');
 
-  const login = await post('/api/auth/login', { phoneNumber: '555123', otp: '1234', name: 'Ada' });
+  const badPhone = await post('/api/auth/otp/request', { phoneNumber: 'abc' });
+  assert.strictEqual(badPhone.status, 400);
+  console.log('✓ A code is only sent to a real-looking phone number');
+
+  const sent = await post('/api/auth/otp/request', { phoneNumber: '555123' });
+  assert.strictEqual(sent.status, 200);
+  assert.match(sent.body.devCode, /^\d{6}$/);
+  const code = sent.body.devCode;
+  const wrongCode = code === '000000' ? '111111' : '000000';
+  const wrongOtp = await post('/api/auth/login', { phoneNumber: '555123', otp: wrongCode });
+  assert.strictEqual(wrongOtp.status, 400);
+  assert.ok(!/\d{4,}/.test(wrongOtp.body.message), 'error must not reveal a code');
+  console.log('✓ A wrong code is refused without revealing the right one');
+
+  const login = await post('/api/auth/login', { phoneNumber: '555123', otp: code, name: 'Ada' });
   assert.strictEqual(login.status, 200);
   assert.ok(login.body.token);
   assert.strictEqual(login.body.user.name, 'Ada');
   assert.strictEqual(login.body.user.coins, 600);
   const token = login.body.token;
-  console.log('✓ Demo OTP 1234 issues a session token');
+  console.log('✓ The texted code signs in and issues a session token');
+
+  const reused = await post('/api/auth/login', { phoneNumber: '555123', otp: code });
+  assert.strictEqual(reused.status, 400);
+  console.log('✓ A code works only once');
+
+  const lockSent = await post('/api/auth/otp/request', { phoneNumber: '555777' });
+  const lockCode = lockSent.body.devCode;
+  const miss = lockCode === '000000' ? '111111' : '000000';
+  for (let i = 0; i < 5; i += 1) {
+    const r = await post('/api/auth/login', { phoneNumber: '555777', otp: miss });
+    assert.strictEqual(r.status, 400);
+  }
+  const afterLock = await post('/api/auth/login', { phoneNumber: '555777', otp: lockCode });
+  assert.strictEqual(afterLock.status, 400);
+  console.log('✓ Five wrong tries use up the code, so it cannot be guessed');
 
   const unauth = await post('/api/user/profile', { name: 'Hacker', coins: 999999 });
   assert.strictEqual(unauth.status, 401);
@@ -108,6 +141,82 @@ async function runTest() {
   assert.strictEqual(profile.body.user.coins, 600);
   assert.strictEqual(profile.body.user.gems, 50);
   console.log('✓ Profile updates require a token and ignore currency fields');
+
+  const equipUnowned = await post('/api/user/profile', { equippedThemeId: 'cyber_neon', equippedPieceSetId: 'cyber_hologram' }, token);
+  assert.strictEqual(equipUnowned.body.user.equippedThemeId, 'emerald_green');
+  assert.strictEqual(equipUnowned.body.user.equippedPieceSetId, 'classic_staunton');
+  console.log('✓ A theme or piece set that is not owned cannot be equipped');
+
+  {
+    // A separate player for the wallet checks, so the coin totals below stay put.
+    const s2 = await post('/api/auth/otp/request', { phoneNumber: '555900' });
+    const l2 = await post('/api/auth/login', { phoneNumber: '555900', otp: s2.body.devCode }, null);
+    const t2 = l2.body.token;
+
+    const tooDear = await post('/api/user/themes/buy', { themeId: 'cyber_neon' }, t2);
+    assert.strictEqual(tooDear.status, 400);
+    assert.strictEqual(tooDear.body.code, 'not_enough_coins');
+    assert.strictEqual(tooDear.body.user.coins, 600);
+
+    const theme = await post('/api/user/themes/buy', { themeId: 'classic_wood', price: 0 }, t2);
+    assert.strictEqual(theme.status, 200);
+    assert.strictEqual(theme.body.user.coins, 300);
+    assert.ok(theme.body.user.unlockedThemes.includes('classic_wood'));
+    assert.strictEqual(theme.body.user.equippedThemeId, 'classic_wood');
+    const again = await post('/api/user/themes/buy', { themeId: 'classic_wood' }, t2);
+    assert.strictEqual(again.body.user.coins, 300);
+    const fake = await post('/api/user/themes/buy', { themeId: 'constructor' }, t2);
+    assert.strictEqual(fake.status, 404);
+    console.log('✓ Themes are bought on the server at the server price, once');
+
+    const piecesShort = await post('/api/user/piece-sets/buy', { pieceSetId: 'neo_geometric' }, t2);
+    assert.strictEqual(piecesShort.status, 400);
+    assert.strictEqual(piecesShort.body.user.coins, 300);
+
+    const bundle = await post('/api/shop/buy', { offerId: 'bundle_pouch', priceGems: 0 }, t2);
+    assert.strictEqual(bundle.status, 200);
+    assert.strictEqual(bundle.body.user.gems, 25);
+    assert.strictEqual(bundle.body.user.coins, 800);
+
+    const pieces = await post('/api/user/piece-sets/buy', { pieceSetId: 'neo_geometric' }, t2);
+    assert.strictEqual(pieces.status, 200);
+    assert.strictEqual(pieces.body.user.coins, 400);
+    assert.ok(pieces.body.user.unlockedPieceSets.includes('neo_geometric'));
+    console.log('✓ Shop bundles and piece sets are charged and paid on the server');
+
+    const tooFewGems = await post('/api/shop/buy', { offerId: 'bundle_coffer' }, t2);
+    assert.strictEqual(tooFewGems.status, 400);
+    assert.strictEqual(tooFewGems.body.code, 'not_enough_gems');
+    const free = await post('/api/shop/buy', { offerId: 'deal_daily_free' }, t2);
+    assert.strictEqual(free.status, 200);
+    assert.strictEqual(free.body.user.coins, 550);
+    const freeAgain = await post('/api/shop/buy', { offerId: 'deal_daily_free' }, t2);
+    assert.strictEqual(freeAgain.status, 409);
+    assert.strictEqual(freeAgain.body.code, 'already_claimed');
+    assert.strictEqual(freeAgain.body.user.coins, 550);
+    console.log('✓ A daily deal pays once a day, and gem prices are checked');
+
+    const bonus = await post('/api/user/daily-bonus/claim', {}, t2);
+    assert.strictEqual(bonus.status, 200);
+    assert.strictEqual(bonus.body.user.coins, 750);
+    const bonusAgain = await post('/api/user/daily-bonus/claim', {}, t2);
+    assert.strictEqual(bonusAgain.status, 409);
+    assert.strictEqual(bonusAgain.body.user.coins, 750);
+    console.log('✓ The daily bonus pays once a day');
+
+    const puzzle = await post('/api/user/daily-puzzle/claim', {}, t2);
+    assert.strictEqual(puzzle.status, 200);
+    assert.strictEqual(puzzle.body.user.coins, 900);
+    assert.strictEqual(puzzle.body.user.puzzlesSolved, 1);
+    const puzzleAgain = await post('/api/user/daily-puzzle/claim', {}, t2);
+    assert.strictEqual(puzzleAgain.status, 409);
+    assert.strictEqual(puzzleAgain.body.user.coins, 900);
+    console.log('✓ The daily puzzle reward pays once a day');
+
+    const noAuth = await post('/api/shop/buy', { offerId: 'deal_daily_free' });
+    assert.strictEqual(noAuth.status, 401);
+    console.log('✓ Purchases and rewards need a signed-in player');
+  }
 
   const unauthResult = await post('/api/user/match-result', { isWin: true, ratingDelta: 500 });
   assert.strictEqual(unauthResult.status, 401);

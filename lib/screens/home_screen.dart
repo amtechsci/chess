@@ -39,8 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _showDailyBonusDialog() {
     final user = _auth.currentUser;
-    final today = DateTime.now().toIso8601String().substring(0, 10);
-    final canClaim = user.lastDailyBonusDate != today;
+    final canClaim = user.lastDailyBonusDate != utcDayKey();
 
     showDialog(
       context: context,
@@ -119,14 +118,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 ElevatedButton(
                   onPressed: canClaim
                       ? () async {
-                          await _auth.claimDailyBonus(coinsReward: 200, xpReward: 30);
-                          _audio.playCapture();
+                          final result = await _auth.claimDailyBonus(coinsReward: 200, xpReward: 30);
+                          if (result.ok) _audio.playCapture();
                           if (ctx.mounted) Navigator.of(ctx).pop();
                           if (mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('🎉 Claimed 200 Coins & 30 XP!'),
-                                backgroundColor: Color(0xFF2ED573),
+                              SnackBar(
+                                content: Text(result.ok
+                                    ? '🎉 Claimed 200 Coins & 30 XP!'
+                                    : (result.message ?? 'The bonus could not be claimed. Try again.')),
+                                backgroundColor: result.ok ? const Color(0xFF2ED573) : const Color(0xFFFF4757),
                                 behavior: SnackBarBehavior.floating,
                               ),
                             );

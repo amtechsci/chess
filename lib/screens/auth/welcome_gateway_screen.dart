@@ -23,9 +23,10 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
   ];
 
   // Mobile OTP controllers
-  final TextEditingController _phoneCtrl = TextEditingController(text: '+91 98765 43210');
-  final TextEditingController _otpCtrl = TextEditingController(text: '1234');
+  final TextEditingController _phoneCtrl = TextEditingController();
+  final TextEditingController _otpCtrl = TextEditingController();
   bool _otpSent = false;
+  String? _devCode;
   bool _isLoading = false;
 
   @override
@@ -60,7 +61,7 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
     }
   }
 
-  void _handleSendOtp() {
+  Future<void> _handleSendOtp() async {
     final phone = _phoneCtrl.text.trim();
     if (phone.length < 5) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -71,22 +72,28 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
       );
       return;
     }
-    AuthService().sendDemoOtp(phone);
+    setState(() => _isLoading = true);
+    final result = await AuthService().requestOtp(phone);
+    if (!mounted) return;
     setState(() {
-      _otpSent = true;
-      _otpCtrl.text = '1234';
+      _isLoading = false;
+      if (result.sent) {
+        _otpSent = true;
+        _devCode = result.devCode;
+        _otpCtrl.text = result.devCode ?? '';
+      }
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Demo OTP generated: 1234'),
-        backgroundColor: Color(0xFF2ED573),
+      SnackBar(
+        content: Text(result.sent ? 'We sent a code to $phone' : (result.error ?? 'Could not send the code.')),
+        backgroundColor: result.sent ? const Color(0xFF2ED573) : Colors.redAccent,
       ),
     );
   }
 
   Future<void> _handleVerifyOtp() async {
     setState(() => _isLoading = true);
-    final ok = await AuthService().verifyDemoOtp(
+    final error = await AuthService().verifyOtp(
       phoneNumber: _phoneCtrl.text.trim(),
       otp: _otpCtrl.text.trim(),
       name: _nicknameCtrl.text.trim().isNotEmpty ? _nicknameCtrl.text.trim() : 'Grandmaster',
@@ -94,10 +101,10 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
     );
     if (mounted) {
       setState(() => _isLoading = false);
-      if (!ok) {
+      if (error != null) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Invalid code. Use demo OTP: 1234'),
+          SnackBar(
+            content: Text(error),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -458,11 +465,12 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
 
         if (!_otpSent) ...[
           ClashButton(
-            text: 'GET DEMO OTP',
-            subtitle: 'Auto-generates verification code: 1234',
+            text: 'SEND CODE',
+            subtitle: 'We text you a 6-digit code',
             style: ClashButtonStyle.blue,
             height: 48,
             fontSize: 13,
+            enabled: !_isLoading,
             onPressed: _handleSendOtp,
           ),
         ] else ...[
@@ -473,14 +481,14 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: const Color(0xFF2ED573)),
             ),
-            child: const Row(
+            child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.check_circle_outline, color: Color(0xFF2ED573), size: 16),
-                SizedBox(width: 6),
+                const Icon(Icons.check_circle_outline, color: Color(0xFF2ED573), size: 16),
+                const SizedBox(width: 6),
                 Text(
-                  'Demo OTP Generated: 1234',
-                  style: TextStyle(
+                  _devCode != null ? 'Test server code: $_devCode' : 'Code sent by SMS',
+                  style: const TextStyle(
                     color: Color(0xFF2ED573),
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
@@ -492,7 +500,7 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
           const SizedBox(height: 12),
 
           const Text(
-            'Enter 4-Digit Demo Code',
+            'Enter the 6-Digit Code',
             style: TextStyle(
               color: Colors.white70,
               fontSize: 12,
@@ -505,7 +513,7 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
             controller: _otpCtrl,
             keyboardType: TextInputType.number,
             textAlign: TextAlign.center,
-            maxLength: 4,
+            maxLength: 6,
             style: const TextStyle(
               color: Colors.white,
               fontSize: 20,
@@ -514,7 +522,7 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
             ),
             decoration: InputDecoration(
               counterText: '',
-              hintText: '1234',
+              hintText: '••••••',
               hintStyle: const TextStyle(color: Colors.white24, letterSpacing: 8),
               filled: true,
               fillColor: const Color(0xFF0A0F18),
@@ -533,7 +541,7 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
 
           ClashButton(
             text: 'VERIFY & PLAY NOW',
-            subtitle: 'Demo Code: 1234',
+            subtitle: 'Check your messages for the code',
             style: ClashButtonStyle.green,
             height: 48,
             fontSize: 13,

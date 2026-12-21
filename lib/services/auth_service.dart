@@ -24,6 +24,37 @@ class ChestClaimResult {
   });
 }
 
+/// What the server said when the player asked for a phone sign-in code.
+class OtpRequestResult {
+  final bool sent;
+  final String? error;
+
+  /// Only set by a local test server (OTP_DEV_MODE). A real server texts it.
+  final String? devCode;
+
+  const OtpRequestResult({required this.sent, this.error, this.devCode});
+}
+
+/// What the server said about a purchase or a reward.
+class WalletResult {
+  final bool ok;
+
+  /// Server error code, such as not_enough_coins or already_claimed.
+  final String? code;
+  final String? message;
+
+  const WalletResult({required this.ok, this.code, this.message});
+
+  static const offline = WalletResult(
+    ok: false,
+    code: 'offline',
+    message: 'Could not reach the server. Try again.',
+  );
+}
+
+/// Today's date as yyyy-MM-dd in UTC, the day the server counts in.
+String utcDayKey([DateTime? now]) => (now ?? DateTime.now()).toUtc().toIso8601String().substring(0, 10);
+
 class AuthService extends ChangeNotifier {
   static final AuthService _instance = AuthService._internal();
   factory AuthService() => _instance;
@@ -37,7 +68,6 @@ class AuthService extends ChangeNotifier {
   String? _authToken;
   bool _isLoading = true;
   bool _hasStoredProfile = false;
-  String _currentDemoOtp = '1234';
   http.Client? _httpClient;
 
   /// Lets tests stand in for the server.
@@ -91,7 +121,6 @@ class AuthService extends ChangeNotifier {
   bool get hasProfileStored => _hasStoredProfile;
   bool get isLoggedIn => _currentUser != null && !_currentUser!.isGuest && _currentUser!.phoneNumber.isNotEmpty;
   bool get isLoading => _isLoading;
-  String get currentDemoOtp => _currentDemoOtp;
   String? get authToken => _authToken;
 
   Map<String, String> get authHeaders => {
@@ -151,6 +180,35 @@ class AuthService extends ChangeNotifier {
     await _saveUser();
     notifyListeners();
   }
+
+  bool get hasServerAccount => _authToken != null && _authToken!.isNotEmpty;
+
+  /// Sends a purchase or reward to the server. Whatever happens, the profile
+  /// the server sends back replaces this phone's copy, so coins and unlocks
+  /// stay the same in both places.
+  Future<WalletResult> _walletCall(String path, Map<String, dynamic> body) async {
+    try {
+      final res = await _post(path, body).timeout(const Duration(seconds: 6));
+      final data = jsonDecode(res.body);
+      if (data is Map && data['user'] is Map) {
+        await replaceFromServer(Map<String, dynamic>.from(data['user'] as Map));
+      }
+      if (res.statusCode == 200 && data is Map && data['success'] == true) {
+        return const WalletResult(ok: true);
+      }
+      return WalletResult(
+        ok: false,
+        code: data is Map && data['code'] is String ? data['code'] as String : null,
+        message: data is Map && data['message'] is String ? data['message'] as String : null,
+      );
+    } catch (e) {
+      debugPrint('[AuthService] Wallet call $path failed: $e');
+      return WalletResult.offline;
+    }
+  }
+
+  /// Buys a shop offer on the server. Only used with a server account.
+  Future<WalletResult> buyShopOffer(String offerId) => _walletCall('/shop/buy', {'offerId': offerId});
 
   Future<void> applyAuthoritativeResult(Map<String, dynamic> event) async {
     final user = _currentUser;
@@ -224,14 +282,28 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  String sendDemoOtp(String phoneNumber) {
-    _currentDemoOtp = '1234';
-    notifyListeners();
-    return _currentDemoOtp;
+  /// Asks the server to text a sign-in code to [phoneNumber].
+  Future<OtpRequestResult> requestOtp(String phoneNumber) async {
+    try {
+      final res = await _post('/auth/otp/request', {'phoneNumber': phoneNumber.trim()})
+          .timeout(const Duration(seconds: 10));
+      final data = jsonDecode(res.body);
+      if (res.statusCode == 200 && data is Map && data['success'] == true) {
+        final dev = data['devCode'];
+        return OtpRequestResult(sent: true, devCode: dev is String ? dev : null);
+      }
+      final message = data is Map && data['message'] is String ? data['message'] as String : null;
+      return OtpRequestResult(sent: false, error: message ?? 'Could not send the code. Try again.');
+    } catch (e) {
+      debugPrint('[AuthService] OTP request error: $e');
+      return const OtpRequestResult(sent: false, error: 'Could not reach the server. Try again.');
+    }
   }
 
-  /// Verifies demo OTP '1234' and creates/fetches user in MongoDB.
-  Future<bool> verifyDemoOtp({
+  /// Checks the texted code with the server and signs in. The server is the
+  /// only one that knows the code, so there is no offline sign-in.
+  /// Returns null on success, or a message to show.
+  Future<String?> verifyOtp({
     required String phoneNumber,
     required String otp,
     String? name,
@@ -239,10 +311,7 @@ class AuthService extends ChangeNotifier {
   }) async {
     final cleanPhone = phoneNumber.trim();
     final cleanOtp = otp.trim();
-
-    if (cleanOtp != _currentDemoOtp && cleanOtp != '1234') {
-      return false;
-    }
+    if (cleanOtp.isEmpty) return 'Enter the code we sent you.';
 
     final displayName = (name != null && name.trim().isNotEmpty)
         ? name.trim()
@@ -250,58 +319,27 @@ class AuthService extends ChangeNotifier {
     final displayAvatar = avatar ?? _currentUser?.avatar ?? '♚';
 
     try {
-      final res = await http.post(
-        Uri.parse('$kApiBaseUrl/auth/login'),
-        headers: authHeaders,
-        body: jsonEncode({
-          'phoneNumber': cleanPhone,
-          'otp': cleanOtp,
-          'name': displayName,
-          'avatar': displayAvatar,
-        }),
-      ).timeout(const Duration(seconds: 4));
-
-      if (res.statusCode == 200) {
-        final data = jsonDecode(res.body);
-        if (data['success'] == true && data['user'] != null) {
-          _rememberToken(data as Map<String, dynamic>);
-          _currentUser = UserProfile.fromMap(data['user'] as Map<String, dynamic>);
-          _hasStoredProfile = true;
-          await _saveUser();
-          notifyListeners();
-          return true;
-        }
+      final res = await _post('/auth/login', {
+        'phoneNumber': cleanPhone,
+        'otp': cleanOtp,
+        'name': displayName,
+        'avatar': displayAvatar,
+      }).timeout(const Duration(seconds: 10));
+      final data = jsonDecode(res.body);
+      if (res.statusCode == 200 && data is Map<String, dynamic> && data['success'] == true && data['user'] is Map) {
+        _rememberToken(data);
+        _currentUser = UserProfile.fromMap(Map<String, dynamic>.from(data['user'] as Map));
+        _hasStoredProfile = true;
+        await _saveUser();
+        notifyListeners();
+        return null;
       }
+      if (data is Map && data['message'] is String) return data['message'] as String;
+      return 'Sign-in failed. Try again.';
     } catch (e) {
       debugPrint('[AuthService] Server login error: $e');
+      return 'Could not reach the server. Try again.';
     }
-
-    // Fallback if offline
-    _authToken = null;
-    _currentUser = UserProfile(
-      id: 'phone_${cleanPhone.replaceAll(RegExp(r'\D'), '')}',
-      name: displayName,
-      phoneNumber: cleanPhone,
-      avatar: displayAvatar,
-      rating: _currentUser?.rating ?? 1200,
-      coins: _currentUser?.coins ?? 600,
-      gems: _currentUser?.gems ?? 50,
-      xp: _currentUser?.xp ?? 0,
-      wins: _currentUser?.wins ?? 0,
-      losses: _currentUser?.losses ?? 0,
-      draws: _currentUser?.draws ?? 0,
-      unlockedThemes: _currentUser?.unlockedThemes ?? ['emerald_green'],
-      equippedThemeId: _currentUser?.equippedThemeId ?? 'emerald_green',
-      unlockedPieceSets: _currentUser?.unlockedPieceSets ?? ['classic_staunton'],
-      equippedPieceSetId: _currentUser?.equippedPieceSetId ?? 'classic_staunton',
-      eloHistory: _currentUser?.eloHistory ?? [1150, 1170, 1160, 1185, 1200],
-      isGuest: false,
-    );
-
-    _hasStoredProfile = true;
-    await _saveUser();
-    notifyListeners();
-    return true;
   }
 
   Future<void> updateProfile({String? name, String? avatar}) async {
@@ -442,6 +480,9 @@ class AuthService extends ChangeNotifier {
 
   Future<bool> buyTheme(String themeId, int price) async {
     if (_currentUser == null) return false;
+    if (hasServerAccount) {
+      return (await _walletCall('/user/themes/buy', {'themeId': themeId})).ok;
+    }
     final success = _currentUser!.buyTheme(themeId, price);
     if (success) {
       await _saveUser();
@@ -455,10 +496,16 @@ class AuthService extends ChangeNotifier {
     _currentUser!.equipTheme(themeId);
     await _saveUser();
     notifyListeners();
+    if (hasServerAccount) {
+      await _walletCall('/user/profile', {'equippedThemeId': _currentUser!.equippedThemeId});
+    }
   }
 
   Future<bool> buyPieceSet(String pieceSetId, int price) async {
     if (_currentUser == null) return false;
+    if (hasServerAccount) {
+      return (await _walletCall('/user/piece-sets/buy', {'pieceSetId': pieceSetId})).ok;
+    }
     final success = _currentUser!.buyPieceSet(pieceSetId, price);
     if (success) {
       await _saveUser();
@@ -472,6 +519,9 @@ class AuthService extends ChangeNotifier {
     _currentUser!.equipPieceSet(pieceSetId);
     await _saveUser();
     notifyListeners();
+    if (hasServerAccount) {
+      await _walletCall('/user/profile', {'equippedPieceSetId': _currentUser!.equippedPieceSetId});
+    }
   }
 
   Future<void> addCoins(int amount) async {
@@ -515,24 +565,32 @@ class AuthService extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> awardPuzzle({int coinsReward = 150, int xpReward = 50}) async {
-    if (_currentUser == null) return;
+  /// Pays the daily puzzle reward. With a server account the server pays it,
+  /// at most once a day. Returns whether it was paid.
+  Future<bool> awardPuzzle({int coinsReward = 150, int xpReward = 50}) async {
+    if (_currentUser == null) return false;
+    if (hasServerAccount) {
+      return (await _walletCall('/user/daily-puzzle/claim', {})).ok;
+    }
     _currentUser!.awardPuzzle(coinsReward: coinsReward, xpReward: xpReward);
     await _saveUser();
     notifyListeners();
+    return true;
   }
 
   Future<bool> canClaimDailyBonus() async {
     if (_currentUser == null) return false;
-    final today = DateTime.now().toIso8601String().substring(0, 10);
-    return _currentUser!.lastDailyBonusDate != today;
+    return _currentUser!.lastDailyBonusDate != utcDayKey();
   }
 
-  Future<void> claimDailyBonus({int coinsReward = 200, int xpReward = 30}) async {
-    if (_currentUser == null) return;
+  /// Pays the daily login bonus, once per UTC day. Returns whether it was paid.
+  Future<WalletResult> claimDailyBonus({int coinsReward = 200, int xpReward = 30}) async {
+    if (_currentUser == null) return const WalletResult(ok: false);
+    if (hasServerAccount) return _walletCall('/user/daily-bonus/claim', {});
     _currentUser!.awardDailyBonus(coinsReward: coinsReward, xpReward: xpReward);
     await _saveUser();
     notifyListeners();
+    return const WalletResult(ok: true);
   }
 
   /// Clears stored profile from local storage and gates app back to gateway.
