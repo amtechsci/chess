@@ -31,7 +31,7 @@ void main() {
     expect(find.text('BATTLE NOW'), findsOneWidget);
     expect(find.text('Online • Blitz'), findsOneWidget);
     expect(find.text('RANKED'), findsOneWidget);
-    expect(find.text('Daily Puzzle • Mate in 1'), findsOneWidget);
+    expect(find.textContaining('Daily Puzzle • '), findsOneWidget);
     expect(find.text('BATTLE'), findsOneWidget); // Bottom nav bar
 
     // Tap mode switcher opens mode selection sheet with all 4 modes

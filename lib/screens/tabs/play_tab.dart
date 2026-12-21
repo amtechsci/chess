@@ -10,6 +10,7 @@ import '../../services/auth_service.dart';
 import '../../widgets/buttons/clash_button.dart';
 import '../../widgets/isometric_arena_widget.dart';
 import '../daily_puzzle_screen.dart';
+import '../../services/daily_puzzle_service.dart';
 import '../friends_screen.dart';
 import '../game_screen.dart';
 
@@ -1078,8 +1079,9 @@ class _PlayTabState extends State<PlayTab> {
 
   @override
   Widget build(BuildContext context) {
+    final puzzles = DailyPuzzleService()..ensureLoaded();
     return ListenableBuilder(
-      listenable: AuthService(),
+      listenable: Listenable.merge([AuthService(), puzzles]),
       builder: (context, _) {
         final user = AuthService().currentUser;
         final division = EloDivision.getDivision(user.rating);
@@ -1365,8 +1367,8 @@ class _PlayTabState extends State<PlayTab> {
                                           ),
                                         ),
                                         const SizedBox(width: 6),
-                                        const Text(
-                                          'Daily Puzzle • Mate in 1',
+                                        Text(
+                                          'Daily Puzzle • ${puzzles.todaysPuzzle.goal}',
                                           style: TextStyle(
                                             color: Colors.white,
                                             fontSize: 12.5,
@@ -1408,7 +1410,7 @@ class _PlayTabState extends State<PlayTab> {
                                 // 3 Reward Pouches
                                 Row(
                                   children: [
-                                    _buildRewardPouchSlot(index: 1, reward: '+150', isClaimed: user.puzzlesSolved > 0),
+                                    _buildRewardPouchSlot(index: 1, reward: '+150', isClaimed: puzzles.rewardClaimedToday),
                                     const SizedBox(width: 8),
                                     _buildRewardPouchSlot(index: 2, reward: '+150', isClaimed: false),
                                     const SizedBox(width: 8),
