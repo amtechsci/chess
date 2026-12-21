@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../engine/chess_engine.dart';
 import '../engine/chess_piece.dart';
+import '../models/user_profile.dart';
 
 class GameOverDialog extends StatelessWidget {
   final GameStatus status;
@@ -12,6 +13,10 @@ class GameOverDialog extends StatelessWidget {
   final String? detail;
   final bool serverRated;
 
+  /// Set for unrated games played only on this phone (vs the bot, pass and
+  /// play): shows what they actually paid, and no rating change.
+  final PracticeReward? practiceReward;
+
   const GameOverDialog({
     super.key,
     required this.status,
@@ -22,7 +27,25 @@ class GameOverDialog extends StatelessWidget {
     this.onUndo,
     this.detail,
     this.serverRated = false,
+    this.practiceReward,
   });
+
+  String get _coinsLabel {
+    final practice = practiceReward;
+    if (practice != null) return '+${practice.coins}';
+    return _isPlayerWinner ? '+100' : (_isDraw ? '+30' : '+10');
+  }
+
+  String get _xpLabel {
+    final practice = practiceReward;
+    if (practice != null) return '+${practice.xp} XP';
+    return _isPlayerWinner ? '+80 XP' : (_isDraw ? '+30 XP' : '+15 XP');
+  }
+
+  String get _ratingLabel {
+    if (practiceReward != null) return 'Unrated';
+    return serverRated ? 'ELO rated' : (_isPlayerWinner ? '+15 ELO' : (_isDraw ? '+0 ELO' : '-15 ELO'));
+  }
 
   bool get _isPlayerWinner => playerColor != null && winner == playerColor;
   bool get _isDraw => winner == null;
@@ -128,7 +151,7 @@ class GameOverDialog extends StatelessWidget {
                       const Text('🪙', style: TextStyle(fontSize: 14)),
                       const SizedBox(width: 4),
                       Text(
-                        _isPlayerWinner ? '+100' : (_isDraw ? '+30' : '+10'),
+                        _coinsLabel,
                         style: const TextStyle(
                           color: Color(0xFFF7B731),
                           fontWeight: FontWeight.bold,
@@ -143,7 +166,7 @@ class GameOverDialog extends StatelessWidget {
                       const Text('⭐', style: TextStyle(fontSize: 13)),
                       const SizedBox(width: 4),
                       Text(
-                        _isPlayerWinner ? '+80 XP' : (_isDraw ? '+30 XP' : '+15 XP'),
+                        _xpLabel,
                         style: const TextStyle(
                           color: Color(0xFF2ED573),
                           fontWeight: FontWeight.bold,
@@ -154,9 +177,11 @@ class GameOverDialog extends StatelessWidget {
                   ),
                   Container(width: 1, height: 16, color: Colors.white24),
                   Text(
-                    serverRated ? 'ELO rated' : (_isPlayerWinner ? '+15 ELO' : (_isDraw ? '+0 ELO' : '-15 ELO')),
+                    _ratingLabel,
                     style: TextStyle(
-                      color: _isPlayerWinner ? const Color(0xFF2ED573) : (_isDraw ? Colors.white70 : Colors.redAccent),
+                      color: practiceReward != null
+                          ? Colors.white70
+                          : _isPlayerWinner ? const Color(0xFF2ED573) : (_isDraw ? Colors.white70 : Colors.redAccent),
                       fontWeight: FontWeight.bold,
                       fontSize: 13,
                     ),

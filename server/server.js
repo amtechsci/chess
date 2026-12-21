@@ -15,6 +15,20 @@ const DEMO_OTP = '1234';
 const ALLOWED_TIMES = new Set([0, 60, 180, 300, 600, 900]);
 const CLUB_COST = 500;
 
+// Play tab chest: one claim per cooldown window, checked here, not in the app.
+const CHEST_COOLDOWN_MS = Math.max(1000, Number(process.env.CHEST_COOLDOWN_MS) || 24 * 60 * 60 * 1000);
+const CHEST_REWARD = { coins: 100, gems: 10 };
+
+// Bot and pass-and-play games are played on the phone, so the server cannot
+// see the moves. They never change rating, wins, losses or streaks. Bot games
+// still earn practice coins and XP, up to this many games a day (UTC).
+const PRACTICE_REWARDS_PER_DAY = Math.max(0, Number(process.env.PRACTICE_REWARDS_PER_DAY ?? 10));
+const PRACTICE_REWARDS = {
+  win: { coins: 100, xp: 80 },
+  draw: { coins: 30, xp: 30 },
+  loss: { coins: 10, xp: 15 },
+};
+
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '32kb' }));
@@ -89,7 +103,21 @@ function publicUser(user) {
     eloHistory: user.eloHistory || [1200],
     isGuest: !!user.isGuest,
     clubId: user.clubId || null,
+    lastChestClaimAt: user.lastChestClaimAt || 0,
   };
+}
+
+function chestReadyAt(user) {
+  const last = Number(user.lastChestClaimAt) || 0;
+  return last ? last + CHEST_COOLDOWN_MS : 0;
+}
+
+function utcDay(now) {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+function practiceRewardsUsed(user, day) {
+  return user.practiceRewardDay === day ? Number(user.practiceRewardsToday) || 0 : 0;
 }
 
 function blankUser({ id, name, phoneNumber, avatar, isGuest }) {
@@ -116,6 +144,9 @@ function blankUser({ id, name, phoneNumber, avatar, isGuest }) {
     eloHistory: [1150, 1170, 1160, 1185, 1200],
     isGuest: !!isGuest,
     clubId: null,
+    lastChestClaimAt: 0,
+    practiceRewardDay: '',
+    practiceRewardsToday: 0,
     settledGames: [],
     authToken: null,
     createdAt: new Date(),
@@ -440,6 +471,11 @@ app.post('/api/user/profile', async (req, res) => {
   }
 });
 
+// Results of games played only on the phone (vs the bot, pass and play).
+// The server never saw these moves, so it cannot trust who won. They are
+// unrated: rating, wins, losses, draws and streaks only change from online
+// games that the server refereed move by move. Bot games earn capped
+// practice coins and XP; pass and play earns nothing.
 app.post('/api/user/match-result', async (req, res) => {
   try {
     const user = await requireUser(req, res);
@@ -447,25 +483,108 @@ app.post('/api/user/match-result', async (req, res) => {
 
     const gameKey = String(req.body?.clientGameId || '').trim().slice(0, 80);
     const settled = Array.isArray(user.settledGames) ? user.settledGames : [];
+    const now = Date.now();
+    const day = utcDay(now);
+    const left = () => Math.max(0, PRACTICE_REWARDS_PER_DAY - practiceRewardsUsed(user, day));
     if (gameKey && settled.includes(gameKey)) {
-      return res.json({ success: true, duplicate: true, user: publicUser(user) });
+      return res.json({
+        success: true,
+        duplicate: true,
+        rated: false,
+        reward: { coins: 0, xp: 0 },
+        practiceRewardsLeft: left(),
+        user: publicUser(user),
+      });
     }
 
     const isDraw = req.body?.isDraw === true;
     const isWin = req.body?.isWin === true && !isDraw;
     const outcome = isDraw ? 'draw' : isWin ? 'win' : 'loss';
-    const delta = outcome === 'win' ? 15 : outcome === 'loss' ? -15 : 0;
-    applyMatch(user, outcome, delta);
+    const mode = req.body?.mode === 'passAndPlay' ? 'passAndPlay' : 'vsBot';
+
+    let reward = { coins: 0, xp: 0 };
+    if (mode === 'vsBot' && left() > 0) {
+      reward = { ...PRACTICE_REWARDS[outcome] };
+      user.coins = (user.coins || 0) + reward.coins;
+      user.xp = (user.xp || 0) + reward.xp;
+      user.practiceRewardsToday = practiceRewardsUsed(user, day) + 1;
+      user.practiceRewardDay = day;
+    }
     if (gameKey) {
       settled.push(gameKey);
       if (settled.length > 40) settled.shift();
       user.settledGames = settled;
     }
+    user.updatedAt = new Date();
     await saveUser(user);
-    res.json({ success: true, user: publicUser(user), ratingDelta: delta });
+    res.json({
+      success: true,
+      rated: false,
+      ratingDelta: 0,
+      reward,
+      practiceRewardsLeft: left(),
+      user: publicUser(user),
+    });
   } catch (err) {
     console.error('[ChessServer] Error recording match result:', err);
     res.status(500).json({ success: false, message: 'Error recording match' });
+  }
+});
+
+app.post('/api/user/chest/claim', async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return;
+
+    const now = Date.now();
+    const readyAt = chestReadyAt(user);
+    if (readyAt && now < readyAt) {
+      return res.status(429).json({
+        success: false,
+        message: 'Chest is not ready yet',
+        nextChestAt: readyAt,
+        user: publicUser(user),
+      });
+    }
+
+    // With MongoDB, claim with a conditional write so two quick taps (or two
+    // server processes) cannot both pay out.
+    if (usersCollection) {
+      const result = await usersCollection.updateOne(
+        {
+          id: user.id,
+          $or: [
+            { lastChestClaimAt: { $exists: false } },
+            { lastChestClaimAt: { $lte: now - CHEST_COOLDOWN_MS } },
+          ],
+        },
+        { $set: { lastChestClaimAt: now } },
+      );
+      if (result.modifiedCount !== 1) {
+        const fresh = await findUserById(user.id);
+        return res.status(429).json({
+          success: false,
+          message: 'Chest is not ready yet',
+          nextChestAt: chestReadyAt(fresh || user),
+          user: publicUser(fresh || user),
+        });
+      }
+    }
+
+    user.lastChestClaimAt = now;
+    user.coins = (user.coins || 0) + CHEST_REWARD.coins;
+    user.gems = (user.gems || 0) + CHEST_REWARD.gems;
+    user.updatedAt = new Date();
+    await saveUser(user);
+    res.json({
+      success: true,
+      reward: { ...CHEST_REWARD },
+      nextChestAt: chestReadyAt(user),
+      user: publicUser(user),
+    });
+  } catch (err) {
+    console.error('[ChessServer] Error claiming chest:', err);
+    res.status(500).json({ success: false, message: 'Error claiming chest' });
   }
 });
 

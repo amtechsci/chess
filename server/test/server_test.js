@@ -6,7 +6,13 @@ const { WebSocket } = require('ws');
 const PORT = 18999;
 const serverProc = spawn('node', ['server.js'], {
   cwd: `${__dirname}/..`,
-  env: { ...process.env, PORT: String(PORT), DB_NAME: 'chess_db_test' },
+  env: {
+    ...process.env,
+    PORT: String(PORT),
+    DB_NAME: 'chess_db_test',
+    CHEST_COOLDOWN_MS: '1500',
+    PRACTICE_REWARDS_PER_DAY: '3',
+  },
 });
 
 serverProc.stderr.on('data', (data) => {
@@ -106,15 +112,61 @@ async function runTest() {
   const unauthResult = await post('/api/user/match-result', { isWin: true, ratingDelta: 500 });
   assert.strictEqual(unauthResult.status, 401);
   const gameId = 'local-game-1';
-  const result = await post('/api/user/match-result', { isWin: true, ratingDelta: 500, clientGameId: gameId }, token);
+  const result = await post('/api/user/match-result', { isWin: true, ratingDelta: 500, clientGameId: gameId, mode: 'vsBot' }, token);
   assert.strictEqual(result.status, 200);
-  assert.strictEqual(result.body.ratingDelta, 15);
-  assert.strictEqual(result.body.user.rating, 1215);
-  assert.strictEqual(result.body.user.wins, 1);
+  assert.strictEqual(result.body.rated, false);
+  assert.strictEqual(result.body.ratingDelta, 0);
+  assert.strictEqual(result.body.user.rating, 1200);
+  assert.strictEqual(result.body.user.wins, 0);
+  assert.strictEqual(result.body.user.currentStreak, 0);
+  assert.deepStrictEqual(result.body.reward, { coins: 100, xp: 80 });
+  assert.strictEqual(result.body.user.coins, 700);
+  console.log('✓ A reported bot win earns practice coins but no rating or wins');
+
   const duplicate = await post('/api/user/match-result', { isWin: true, clientGameId: gameId }, token);
   assert.strictEqual(duplicate.body.duplicate, true);
-  assert.strictEqual(duplicate.body.user.wins, 1);
-  console.log('✓ Offline results use the server delta and apply once');
+  assert.strictEqual(duplicate.body.user.coins, 700);
+  console.log('✓ The same reported game pays out once');
+
+  const passAndPlay = await post('/api/user/match-result', { isWin: true, clientGameId: 'pp-1', mode: 'passAndPlay' }, token);
+  assert.deepStrictEqual(passAndPlay.body.reward, { coins: 0, xp: 0 });
+  assert.strictEqual(passAndPlay.body.user.coins, 700);
+  assert.strictEqual(passAndPlay.body.user.wins, 0);
+  console.log('✓ Pass and play results earn nothing');
+
+  await post('/api/user/match-result', { isDraw: true, clientGameId: 'bot-2', mode: 'vsBot' }, token);
+  const third = await post('/api/user/match-result', { isWin: false, clientGameId: 'bot-3', mode: 'vsBot' }, token);
+  assert.strictEqual(third.body.practiceRewardsLeft, 0);
+  assert.strictEqual(third.body.user.coins, 740);
+  const overCap = await post('/api/user/match-result', { isWin: true, clientGameId: 'bot-4', mode: 'vsBot' }, token);
+  assert.deepStrictEqual(overCap.body.reward, { coins: 0, xp: 0 });
+  assert.strictEqual(overCap.body.user.coins, 740);
+  assert.strictEqual(overCap.body.user.rating, 1200);
+  console.log('✓ Practice rewards stop after the daily limit');
+
+  const unauthChest = await post('/api/user/chest/claim', {});
+  assert.strictEqual(unauthChest.status, 401);
+  const chest = await post('/api/user/chest/claim', {}, token);
+  assert.strictEqual(chest.status, 200);
+  assert.deepStrictEqual(chest.body.reward, { coins: 100, gems: 10 });
+  assert.strictEqual(chest.body.user.coins, 840);
+  assert.strictEqual(chest.body.user.gems, 60);
+  assert.ok(chest.body.nextChestAt > Date.now());
+  const [again, againToo] = await Promise.all([
+    post('/api/user/chest/claim', {}, token),
+    post('/api/user/chest/claim', {}, token),
+  ]);
+  assert.strictEqual(again.status, 429);
+  assert.strictEqual(againToo.status, 429);
+  assert.strictEqual(again.body.nextChestAt, chest.body.nextChestAt);
+  assert.strictEqual(again.body.user.coins, 840);
+  console.log('✓ The chest pays once, then refuses until its timer runs out');
+
+  await new Promise((resolve) => setTimeout(resolve, 1600));
+  const later = await post('/api/user/chest/claim', {}, token);
+  assert.strictEqual(later.status, 200);
+  assert.strictEqual(later.body.user.coins, 940);
+  console.log('✓ The chest opens again once the timer has passed');
 
   const white = await openSocket();
   const black = await openSocket();
@@ -178,6 +230,9 @@ async function runTest() {
   assert.strictEqual(whiteOver.winner, 'white');
   assert.strictEqual(whiteOver.persisted, true);
   assert.strictEqual(blackOver.persisted, false);
+  assert.strictEqual(whiteOver.wins, 1);
+  assert.ok(whiteOver.ratingDelta > 0);
+  assert.strictEqual(whiteOver.rating, 1200 + whiteOver.ratingDelta);
   console.log('✓ Resignation ends the game once, and only the signed-in player is rated');
 
   white.ws.close();

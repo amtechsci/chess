@@ -7,6 +7,23 @@ import '../models/user_profile.dart';
 
 const String kApiBaseUrl = 'https://chess.qrbx.tech/api';
 
+/// What happened when the player tapped the Play tab chest.
+class ChestClaimResult {
+  final bool claimed;
+  final int coins;
+  final int gems;
+  final DateTime? nextChestAt;
+  final String? error;
+
+  const ChestClaimResult({
+    required this.claimed,
+    this.coins = 0,
+    this.gems = 0,
+    this.nextChestAt,
+    this.error,
+  });
+}
+
 class AuthService extends ChangeNotifier {
   static final AuthService _instance = AuthService._internal();
   factory AuthService() => _instance;
@@ -21,6 +38,23 @@ class AuthService extends ChangeNotifier {
   bool _isLoading = true;
   bool _hasStoredProfile = false;
   String _currentDemoOtp = '1234';
+  http.Client? _httpClient;
+
+  /// Lets tests stand in for the server.
+  @visibleForTesting
+  void debugUseHttpClient(http.Client? client) => _httpClient = client;
+
+  /// Lets tests sign in without the server.
+  @visibleForTesting
+  void debugSetAuthToken(String? token) => _authToken = token;
+
+  Future<http.Response> _post(String path, Map<String, dynamic> body) {
+    final uri = Uri.parse('$kApiBaseUrl$path');
+    final encoded = jsonEncode(body);
+    final client = _httpClient;
+    if (client != null) return client.post(uri, headers: authHeaders, body: encoded);
+    return http.post(uri, headers: authHeaders, body: encoded);
+  }
 
   static final List<String> _titles = [
     'Grandmaster', 'Royal', 'Blitz', 'Shadow', 'Iron', 'Mystic',
@@ -107,7 +141,12 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<void> replaceFromServer(Map<String, dynamic> map) async {
+    final previous = _currentUser;
     _currentUser = UserProfile.fromMap(map);
+    if (previous != null && !map.containsKey('practiceRewardDay')) {
+      _currentUser!.practiceRewardDay = previous.practiceRewardDay;
+      _currentUser!.practiceRewardsToday = previous.practiceRewardsToday;
+    }
     _hasStoredProfile = true;
     await _saveUser();
     notifyListeners();
@@ -317,6 +356,88 @@ class AuthService extends ChangeNotifier {
         }),
       ).ignore();
     } catch (_) {}
+  }
+
+  /// Records a game against the bot. These games are unrated: they pay
+  /// practice coins and XP (a few games a day) but never change rating, wins,
+  /// losses or streaks, here or on the server.
+  Future<PracticeReward> recordPracticeGame({
+    required bool isWin,
+    required bool isDraw,
+    String? clientGameId,
+  }) async {
+    if (_currentUser == null) return PracticeReward.none;
+    final reward = _currentUser!.recordPracticeGame(isWin: isWin, isDraw: isDraw);
+    await _saveUser();
+    notifyListeners();
+
+    if (_authToken != null && _authToken!.isNotEmpty) {
+      try {
+        _post('/user/match-result', {
+          'isWin': isWin,
+          'isDraw': isDraw,
+          'mode': 'vsBot',
+          'clientGameId': ?clientGameId,
+        }).ignore();
+      } catch (_) {}
+    }
+    return reward;
+  }
+
+  /// Opens the Play tab chest. With a server account the server decides
+  /// whether it is ready, so the timer cannot be skipped from the app.
+  Future<ChestClaimResult> claimChest() async {
+    final user = _currentUser;
+    if (user == null) return const ChestClaimResult(claimed: false, error: 'No player profile');
+
+    if (_authToken == null || _authToken!.isEmpty) {
+      final ok = user.claimChestLocally();
+      if (ok) {
+        await _saveUser();
+        notifyListeners();
+        return ChestClaimResult(
+          claimed: true,
+          coins: UserProfile.chestCoins,
+          gems: UserProfile.chestGems,
+          nextChestAt: user.chestReadyAt(),
+        );
+      }
+      return ChestClaimResult(claimed: false, nextChestAt: user.chestReadyAt());
+    }
+
+    try {
+      final res = await _post('/user/chest/claim', {}).timeout(const Duration(seconds: 6));
+      final data = jsonDecode(res.body);
+      DateTime? next;
+      if (data is Map && data['nextChestAt'] is num) {
+        next = DateTime.fromMillisecondsSinceEpoch((data['nextChestAt'] as num).toInt());
+      }
+      if (res.statusCode == 200 && data is Map && data['success'] == true) {
+        final reward = data['reward'] is Map ? data['reward'] as Map : const {};
+        final coins = (reward['coins'] as num?)?.toInt() ?? 0;
+        final gems = (reward['gems'] as num?)?.toInt() ?? 0;
+        user.coins += coins;
+        user.gems += gems;
+        if (next != null) {
+          user.lastChestClaimAt = next.subtract(UserProfile.chestCooldown).millisecondsSinceEpoch;
+        } else {
+          user.lastChestClaimAt = DateTime.now().millisecondsSinceEpoch;
+        }
+        await _saveUser();
+        notifyListeners();
+        return ChestClaimResult(claimed: true, coins: coins, gems: gems, nextChestAt: next);
+      }
+      if (res.statusCode == 429 && next != null) {
+        user.lastChestClaimAt = next.subtract(UserProfile.chestCooldown).millisecondsSinceEpoch;
+        await _saveUser();
+        notifyListeners();
+        return ChestClaimResult(claimed: false, nextChestAt: next);
+      }
+      return const ChestClaimResult(claimed: false, error: 'The chest could not be opened. Try again.');
+    } catch (e) {
+      debugPrint('[AuthService] Chest claim error: $e');
+      return const ChestClaimResult(claimed: false, error: 'Could not reach the server. Try again.');
+    }
   }
 
   Future<bool> buyTheme(String themeId, int price) async {

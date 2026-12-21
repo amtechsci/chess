@@ -5,6 +5,7 @@ import '../engine/chess_piece.dart';
 import '../engine/board_position.dart';
 import '../bot/chess_bot.dart';
 import '../models/board_theme.dart';
+import '../models/user_profile.dart';
 import '../multiplayer/multiplayer_client.dart';
 import '../services/audio_service.dart';
 import '../services/auth_service.dart';
@@ -75,6 +76,9 @@ class _GameScreenState extends State<GameScreen> {
   bool _gameOverShown = false;
   Timer? _onlineResultTimer;
   String _localGameId = DateTime.now().microsecondsSinceEpoch.toString();
+  // Bot games pay practice coins once per game, even after an undo.
+  String? _practicePaidGameId;
+  PracticeReward? _practiceReward;
 
   // Undo & Mistake Coach feedback
   Square? _mistakeSquare;
@@ -300,11 +304,41 @@ class _GameScreenState extends State<GameScreen> {
     _resultApplied = true;
     final isWin = winner == _myColor;
     final isDraw = winner == null;
-    AuthService().recordMatch(
-      isWin: isWin,
-      isDraw: isDraw,
-      clientGameId: _localGameId,
-    );
+    switch (widget.mode) {
+      case GameMode.vsBot:
+        // Unrated: the server can't see these moves, so they never change
+        // rating or wins. They pay practice coins once per game.
+        if (_practicePaidGameId == _localGameId) {
+          _practiceReward = PracticeReward.none;
+          return;
+        }
+        _practicePaidGameId = _localGameId;
+        final user = AuthService().currentUser;
+        final left = user.practiceRewardsLeftToday;
+        _practiceReward = left > 0
+            ? UserProfile.practiceRewardFor(isWin: isWin, isDraw: isDraw)
+            : PracticeReward.none;
+        AuthService().recordPracticeGame(
+          isWin: isWin,
+          isDraw: isDraw,
+          clientGameId: _localGameId,
+        );
+        break;
+      case GameMode.passAndPlay:
+        // Both sides are played on one phone, so nobody earns anything.
+        _practiceReward = PracticeReward.none;
+        break;
+      case GameMode.online:
+        // Rated online games are settled by the server. This only runs when
+        // the server didn't record the game, so it stays on this phone.
+        AuthService().recordMatch(
+          isWin: isWin,
+          isDraw: isDraw,
+          clientGameId: _localGameId,
+          syncToServer: false,
+        );
+        break;
+    }
   }
 
   void _showDrawOfferDialog() {
@@ -612,6 +646,7 @@ class _GameScreenState extends State<GameScreen> {
         playerColor: _myColor,
         detail: detail,
         serverRated: widget.mode == GameMode.online,
+        practiceReward: widget.mode == GameMode.online ? null : (_practiceReward ?? PracticeReward.none),
         onRematch: () {
           if (widget.mode == GameMode.online && widget.multiplayerClient != null && !widget.isSimulatedOnline) {
             widget.multiplayerClient?.requestRematch();
@@ -646,6 +681,7 @@ class _GameScreenState extends State<GameScreen> {
       _resultApplied = false;
       _gameOverShown = false;
       _localGameId = DateTime.now().microsecondsSinceEpoch.toString();
+      _practiceReward = null;
       if (newPlayerColor != null) {
         _myColor = newPlayerColor;
         _isFlipped = (_myColor == PieceColor.black);
