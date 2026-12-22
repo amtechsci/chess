@@ -27,15 +27,23 @@ class ClashBottomNavBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 74,
+    // Keep the bar clear of the home indicator / gesture area on phones
+    // that have one, and paint the bar's colour behind that area.
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    // The bar has a fixed height, so labels follow the system font size
+    // only a little.
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.1,
+      child: SizedBox(
+      height: 74 + bottomInset,
       child: Stack(
         clipBehavior: Clip.none,
         alignment: Alignment.bottomCenter,
         children: [
           // Background Bar Container
           Container(
-            height: 60,
+            height: 60 + bottomInset,
+            padding: EdgeInsets.only(bottom: bottomInset),
             decoration: BoxDecoration(
               color: const Color(0xFF0F1522),
               border: const Border(
@@ -102,12 +110,20 @@ class ClashBottomNavBar extends StatelessWidget {
           // Center Elevated Battle / Play Button (+18px elevation)
           Positioned(
             top: 0,
-            child: GestureDetector(
-              onTap: () => _onTap(2),
-              child: _buildElevatedBattleButton(currentIndex == 2),
+            child: Semantics(
+              button: true,
+              selected: currentIndex == 2,
+              label: 'Battle',
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _onTap(2),
+                child: _buildElevatedBattleButton(currentIndex == 2),
+              ),
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -120,7 +136,10 @@ class ClashBottomNavBar extends StatelessWidget {
   }) {
     final isSelected = currentIndex == index;
 
-    return InkWell(
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      child: InkWell(
       onTap: () => _onTap(index),
       splashColor: Colors.transparent,
       highlightColor: Colors.transparent,
@@ -170,16 +189,26 @@ class ClashBottomNavBar extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 2),
-          Text(
-            label,
-            style: TextStyle(
-              color: isSelected ? const Color(0xFF2ED573) : Colors.white60,
-              fontSize: 11,
-              fontWeight: isSelected ? FontWeight.w900 : FontWeight.w600,
-              letterSpacing: 0.3,
+          // On narrow phones a slot is only ~60dp wide, so shrink a long
+          // label like "Community" instead of wrapping it onto two lines.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  color: isSelected ? const Color(0xFF2ED573) : Colors.white60,
+                  fontSize: 11,
+                  fontWeight: isSelected ? FontWeight.w900 : FontWeight.w600,
+                  letterSpacing: 0.3,
+                ),
+              ),
             ),
           ),
         ],
+      ),
       ),
     );
   }

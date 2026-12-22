@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../services/auth_service.dart';
 import '../../widgets/buttons/clash_button.dart';
 
@@ -91,7 +92,24 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
     );
   }
 
+  void _changeNumber() {
+    setState(() {
+      _otpSent = false;
+      _devCode = null;
+      _otpCtrl.clear();
+    });
+  }
+
   Future<void> _handleVerifyOtp() async {
+    if (_otpCtrl.text.trim().length != 6) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter the 6-digit code from your messages'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+      return;
+    }
     setState(() => _isLoading = true);
     final error = await AuthService().verifyOtp(
       phoneNumber: _phoneCtrl.text.trim(),
@@ -265,11 +283,15 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
 
   Widget _buildAuthTabButton({required int index, required String label}) {
     final isSelected = _activeAuthTab == index;
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () => setState(() => _activeAuthTab = index),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
           color: isSelected ? const Color(0xFF2ED573) : Colors.transparent,
           borderRadius: BorderRadius.circular(12),
@@ -283,6 +305,7 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
             fontWeight: FontWeight.w800,
           ),
         ),
+      ),
       ),
     );
   }
@@ -302,8 +325,11 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
         const SizedBox(height: 6),
         TextField(
           controller: _nicknameCtrl,
+          maxLength: 20,
+          textInputAction: TextInputAction.done,
           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
           decoration: InputDecoration(
+            counterText: '',
             hintText: 'e.g. RoyalKnight',
             hintStyle: const TextStyle(color: Colors.white38),
             prefixIcon: const Icon(Icons.shield_outlined, color: Color(0xFFFFD700), size: 20),
@@ -345,7 +371,12 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
           children: _guestAvatars.map((item) {
             final isSelected = _selectedAvatar == item['avatar'];
             return Expanded(
-              child: GestureDetector(
+              child: Semantics(
+                button: true,
+                selected: isSelected,
+                label: '${item['label']} avatar',
+                excludeSemantics: true,
+                child: GestureDetector(
                 onTap: () => setState(() => _selectedAvatar = item['avatar']!),
                 child: Container(
                   margin: const EdgeInsets.symmetric(horizontal: 4),
@@ -366,15 +397,18 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
                       const SizedBox(height: 3),
                       Text(
                         item['label']!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: isSelected ? const Color(0xFFFFD700) : Colors.white38,
-                          fontSize: 9.5,
+                          color: isSelected ? const Color(0xFFFFD700) : Colors.white60,
+                          fontSize: 11,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                     ],
                   ),
                 ),
+              ),
               ),
             );
           }).toList(),
@@ -416,7 +450,7 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
           style: ClashButtonStyle.gold,
           height: 52,
           fontSize: 14,
-          enabled: !_isLoading,
+          isLoading: _isLoading,
           onPressed: _handleGuestEnter,
         ),
       ],
@@ -439,6 +473,13 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
         TextField(
           controller: _phoneCtrl,
           keyboardType: TextInputType.phone,
+          // The number is locked once a code is sent; "Change number" below
+          // unlocks it.
+          readOnly: _otpSent,
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9+ ]')),
+            LengthLimitingTextInputFormatter(16),
+          ],
           style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
           decoration: InputDecoration(
             hintText: '+91 98765 43210',
@@ -470,7 +511,7 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
             style: ClashButtonStyle.blue,
             height: 48,
             fontSize: 13,
-            enabled: !_isLoading,
+            isLoading: _isLoading,
             onPressed: _handleSendOtp,
           ),
         ] else ...[
@@ -486,18 +527,36 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
               children: [
                 const Icon(Icons.check_circle_outline, color: Color(0xFF2ED573), size: 16),
                 const SizedBox(width: 6),
-                Text(
-                  _devCode != null ? 'Test server code: $_devCode' : 'Code sent by SMS',
-                  style: const TextStyle(
-                    color: Color(0xFF2ED573),
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
+                Flexible(
+                  child: Text(
+                    _devCode != null ? 'Test server code: $_devCode' : 'Code sent by SMS',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF2ED573),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          // A typo in the number used to leave no way back short of
+          // restarting the app.
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              TextButton(
+                onPressed: _isLoading ? null : _changeNumber,
+                child: const Text('Change number'),
+              ),
+              TextButton(
+                onPressed: _isLoading ? null : _handleSendOtp,
+                child: const Text('Send a new code'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
 
           const Text(
             'Enter the 6-Digit Code',
@@ -514,6 +573,8 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
             keyboardType: TextInputType.number,
             textAlign: TextAlign.center,
             maxLength: 6,
+            autofillHints: const [AutofillHints.oneTimeCode],
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             style: const TextStyle(
               color: Colors.white,
               fontSize: 20,
@@ -531,6 +592,11 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
                 borderRadius: BorderRadius.circular(12),
                 borderSide: const BorderSide(color: Color(0xFF2B3A52)),
               ),
+              // Same quiet border as the other fields when not focused.
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: Color(0xFF2B3A52)),
+              ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
                 borderSide: const BorderSide(color: Color(0xFF2ED573), width: 1.5),
@@ -545,7 +611,7 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
             style: ClashButtonStyle.green,
             height: 48,
             fontSize: 13,
-            enabled: !_isLoading,
+            isLoading: _isLoading,
             onPressed: _handleVerifyOtp,
           ),
         ],
