@@ -53,8 +53,13 @@ class _MainGamingScreenState extends State<MainGamingScreen> {
               ),
 
               // IndexedStack holding all 5 tabs in memory for instant switching
+              // The HUD above already pads for the status bar and notch, so
+              // the tabs must not add that top inset a second time.
               Expanded(
-                child: IndexedStack(
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeTop: true,
+                  child: IndexedStack(
                   index: _currentTabIndex,
                   children: [
                     const ShopTab(),
@@ -63,6 +68,7 @@ class _MainGamingScreenState extends State<MainGamingScreen> {
                     const CommunityTab(),
                     const ProfileTab(),
                   ],
+                  ),
                 ),
               ),
             ],

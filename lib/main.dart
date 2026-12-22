@@ -43,6 +43,13 @@ class ChessApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
+      // The game screens use fixed-height cards and bars, so very large
+      // system font sizes would push text out of them. Allow growth up to
+      // 1.3x, which keeps text readable without breaking the layout.
+      builder: (context, child) => MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.3,
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: const AuthGate(),
     );
   }

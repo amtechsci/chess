@@ -1193,7 +1193,7 @@ class _PlayTabState extends State<PlayTab> {
                                               division.tierBadge,
                                               style: TextStyle(
                                                 color: division.accentColor,
-                                                fontSize: 8,
+                                                fontSize: 9.5,
                                                 fontWeight: FontWeight.w900,
                                               ),
                                             ),
@@ -1201,9 +1201,10 @@ class _PlayTabState extends State<PlayTab> {
                                           const SizedBox(height: 1),
                                           Text(
                                             division.name,
+                                            maxLines: 1,
                                             style: const TextStyle(
                                               color: Colors.white,
-                                              fontSize: 11.5,
+                                              fontSize: 12.5,
                                               fontWeight: FontWeight.bold,
                                             ),
                                             overflow: TextOverflow.ellipsis,
@@ -1212,7 +1213,10 @@ class _PlayTabState extends State<PlayTab> {
                                       ),
                                     ),
 
-                                    Container(
+                                    Flexible(
+                                      child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                                       decoration: BoxDecoration(
                                         color: const Color(0xFFFFD700).withValues(alpha: 0.15),
@@ -1228,11 +1232,13 @@ class _PlayTabState extends State<PlayTab> {
                                             '${user.rating}',
                                             style: const TextStyle(
                                               color: Color(0xFFFFD700),
-                                              fontSize: 10.5,
+                                              fontSize: 11.5,
                                               fontWeight: FontWeight.w900,
                                             ),
                                           ),
                                         ],
+                                      ),
+                                    ),
                                       ),
                                     ),
                                   ],
@@ -1242,23 +1248,34 @@ class _PlayTabState extends State<PlayTab> {
                           ),
                           const SizedBox(width: 8),
 
-                          // Right: Action Buttons & Chess Pass Banner
-                          Column(
+                          // Right: Action Buttons & Chess Pass Banner. On
+                          // narrow phones it shrinks a little so the division
+                          // card on the left keeps room for its name.
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: (MediaQuery.sizeOf(context).width * 0.4).clamp(110.0, 160.0),
+                            ),
+                            child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.topRight,
+                            child: Column(
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  _buildMiniRoundButton(Icons.group_outlined, _openFriendsScreen),
+                                  _buildMiniRoundButton(Icons.group_outlined, _openFriendsScreen, tooltip: 'Friends'),
                                   const SizedBox(width: 5),
-                                  _buildMiniRoundButton(Icons.description_outlined, _showNewsModal, hasBadge: true),
+                                  _buildMiniRoundButton(Icons.description_outlined, _showNewsModal, hasBadge: true, tooltip: 'News'),
                                   const SizedBox(width: 5),
-                                  _buildMiniRoundButton(Icons.menu, _showSettingsModal),
+                                  _buildMiniRoundButton(Icons.menu, _showSettingsModal, tooltip: 'Settings'),
                                 ],
                               ),
                               const SizedBox(height: 5),
                               _buildChessPassBanner(),
                             ],
+                          ),
+                            ),
                           ),
                         ],
                       ),
@@ -1290,13 +1307,19 @@ class _PlayTabState extends State<PlayTab> {
                           ),
 
                           // Center 3D Isometric Chessboard Arena Diorama
+                          // The arena is 250dp wide. On narrow phones the
+                          // space between the side badges is less than that,
+                          // so shrink it to fit instead of overflowing.
                           Expanded(
                             child: Center(
-                              child: IsometricArenaWidget(
-                                currentTrophies: user.rating,
-                                maxArenaTrophies: division.maxTrophies,
-                                arenaName: division.name,
-                                scale: arenaScale,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: IsometricArenaWidget(
+                                  currentTrophies: user.rating,
+                                  maxArenaTrophies: division.maxTrophies,
+                                  arenaName: division.name,
+                                  scale: arenaScale,
+                                ),
                               ),
                             ),
                           ),
@@ -1356,7 +1379,10 @@ class _PlayTabState extends State<PlayTab> {
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Row(
+                                    // Expanded, so a long goal shortens
+                                    // instead of pushing PLAY NOW off screen.
+                                    Expanded(
+                                      child: Row(
                                       children: [
                                         Container(
                                           width: 8,
@@ -1367,21 +1393,27 @@ class _PlayTabState extends State<PlayTab> {
                                           ),
                                         ),
                                         const SizedBox(width: 6),
-                                        Text(
-                                          'Daily Puzzle • ${puzzles.todaysPuzzle.goal}',
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.bold,
+                                        Flexible(
+                                          child: Text(
+                                            'Daily Puzzle • ${puzzles.todaysPuzzle.goal}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.bold,
+                                            ),
                                           ),
                                         ),
                                       ],
                                     ),
+                                    ),
+                                    const SizedBox(width: 8),
                                     InkWell(
                                       onTap: _openDailyPuzzle,
                                       borderRadius: BorderRadius.circular(12),
                                       child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                                         decoration: BoxDecoration(
                                           color: const Color(0xFF2ED573),
                                           borderRadius: BorderRadius.circular(12),
@@ -1396,7 +1428,7 @@ class _PlayTabState extends State<PlayTab> {
                                           'PLAY NOW',
                                           style: TextStyle(
                                             color: Colors.black,
-                                            fontSize: 10.5,
+                                            fontSize: 11.5,
                                             fontWeight: FontWeight.w900,
                                             letterSpacing: 0.5,
                                           ),
@@ -1444,7 +1476,7 @@ class _PlayTabState extends State<PlayTab> {
                                   'EVENT',
                                   style: TextStyle(
                                     color: Colors.black,
-                                    fontSize: 9.5,
+                                    fontSize: 10.5,
                                     fontWeight: FontWeight.w900,
                                     letterSpacing: 0.8,
                                   ),
@@ -1485,7 +1517,11 @@ class _PlayTabState extends State<PlayTab> {
                                     ),
                                   ],
                                 ),
-                                child: Column(
+                                // FittedBox: the card is a fixed 56dp tall, so
+                                // large system text shrinks to fit inside it.
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Column(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Row(
@@ -1510,7 +1546,7 @@ class _PlayTabState extends State<PlayTab> {
                                             _currentMode.badge,
                                             style: const TextStyle(
                                               color: Colors.black,
-                                              fontSize: 8,
+                                              fontSize: 9.5,
                                               fontWeight: FontWeight.bold,
                                             ),
                                           ),
@@ -1522,13 +1558,14 @@ class _PlayTabState extends State<PlayTab> {
                                       _currentMode.title,
                                       style: const TextStyle(
                                         color: Colors.white,
-                                        fontSize: 10.5,
+                                        fontSize: 11.5,
                                         fontWeight: FontWeight.bold,
                                       ),
                                       overflow: TextOverflow.ellipsis,
                                       maxLines: 1,
                                     ),
                                   ],
+                                ),
                                 ),
                               ),
                             ),
@@ -1576,7 +1613,9 @@ class _PlayTabState extends State<PlayTab> {
                                       ],
                                     ),
                                     child: const Center(
-                                      child: Column(
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: Column(
                                         mainAxisAlignment: MainAxisAlignment.center,
                                         children: [
                                           Text('🏆', style: TextStyle(fontSize: 16)),
@@ -1585,29 +1624,13 @@ class _PlayTabState extends State<PlayTab> {
                                             'RANKED',
                                             style: TextStyle(
                                               color: Colors.white,
-                                              fontSize: 10,
+                                              fontSize: 11,
                                               fontWeight: FontWeight.w900,
                                               letterSpacing: 0.5,
                                             ),
                                           ),
                                         ],
                                       ),
-                                    ),
-                                  ),
-                                  // Red Notification Pill "1"
-                                  Positioned(
-                                    top: -4,
-                                    right: -4,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                                      decoration: BoxDecoration(
-                                        color: Colors.redAccent,
-                                        shape: BoxShape.circle,
-                                        border: Border.all(color: Colors.white, width: 1.5),
-                                      ),
-                                      child: const Text(
-                                        '1',
-                                        style: TextStyle(color: Colors.white, fontSize: 8.5, fontWeight: FontWeight.bold),
                                       ),
                                     ),
                                   ),
@@ -1631,8 +1654,10 @@ class _PlayTabState extends State<PlayTab> {
     );
   }
 
-  Widget _buildMiniRoundButton(IconData icon, VoidCallback onTap, {bool hasBadge = false}) {
-    return InkWell(
+  Widget _buildMiniRoundButton(IconData icon, VoidCallback onTap, {bool hasBadge = false, required String tooltip}) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(10),
       child: Stack(
@@ -1646,7 +1671,7 @@ class _PlayTabState extends State<PlayTab> {
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: const Color(0xFF26354D)),
             ),
-            child: Icon(icon, color: Colors.white70, size: 16),
+            child: Icon(icon, color: Colors.white70, size: 17),
           ),
           if (hasBadge)
             Positioned(
@@ -1662,6 +1687,7 @@ class _PlayTabState extends State<PlayTab> {
               ),
             ),
         ],
+      ),
       ),
     );
   }
@@ -1685,7 +1711,7 @@ class _PlayTabState extends State<PlayTab> {
             ),
             child: const Text(
               '79',
-              style: TextStyle(color: Colors.black, fontSize: 8.5, fontWeight: FontWeight.w900),
+              style: TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.w900),
             ),
           ),
           const SizedBox(width: 5),
@@ -1695,11 +1721,11 @@ class _PlayTabState extends State<PlayTab> {
             children: [
               Text(
                 'CHESS PASS',
-                style: TextStyle(color: Color(0xFFFFD700), fontSize: 8, fontWeight: FontWeight.w900),
+                style: TextStyle(color: Color(0xFFFFD700), fontSize: 9, fontWeight: FontWeight.w900),
               ),
               Text(
                 '7 / 10',
-                style: TextStyle(color: Colors.white54, fontSize: 7.5, fontWeight: FontWeight.bold),
+                style: TextStyle(color: Colors.white60, fontSize: 8.5, fontWeight: FontWeight.bold),
               ),
             ],
           ),
@@ -1716,7 +1742,11 @@ class _PlayTabState extends State<PlayTab> {
     required Color color,
     required VoidCallback onTap,
   }) {
-    return InkWell(
+    return Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(24),
       child: Column(
@@ -1744,13 +1774,15 @@ class _PlayTabState extends State<PlayTab> {
           const SizedBox(height: 3),
           Text(
             label,
+            maxLines: 1,
             style: const TextStyle(
               color: Colors.white70,
-              fontSize: 9.5,
+              fontSize: 10.5,
               fontWeight: FontWeight.bold,
             ),
           ),
         ],
+      ),
       ),
     );
   }

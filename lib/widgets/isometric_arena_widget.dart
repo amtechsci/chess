@@ -208,12 +208,18 @@ class _IsometricArenaWidgetState extends State<IsometricArenaWidget>
                           ),
                         ),
                         const SizedBox(width: 4),
-                        Text(
-                          '${widget.currentTrophies}/$maxTrophies',
-                          style: TextStyle(
-                            color: division.accentColor,
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.bold,
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              '${widget.currentTrophies}/$maxTrophies',
+                              maxLines: 1,
+                              style: TextStyle(
+                                color: division.accentColor,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
                           ),
                         ),
                       ],

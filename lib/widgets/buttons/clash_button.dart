@@ -21,6 +21,10 @@ class ClashButton extends StatefulWidget {
   final double fontSize;
   final bool enabled;
 
+  /// Shows a spinner in place of the label and ignores taps, for example
+  /// while a sign-in request is on its way.
+  final bool isLoading;
+
   const ClashButton({
     super.key,
     required this.text,
@@ -33,6 +37,7 @@ class ClashButton extends StatefulWidget {
     this.borderRadius = 14,
     this.fontSize = 16,
     this.enabled = true,
+    this.isLoading = false,
   });
 
   @override
@@ -42,8 +47,10 @@ class ClashButton extends StatefulWidget {
 class _ClashButtonState extends State<ClashButton> {
   bool _isPressed = false;
 
+  bool get _active => widget.enabled && !widget.isLoading && widget.onPressed != null;
+
   void _handleTapDown(TapDownDetails details) {
-    if (!widget.enabled || widget.onPressed == null) return;
+    if (!_active) return;
     setState(() => _isPressed = true);
     try {
       HapticFeedback.lightImpact();
@@ -52,7 +59,7 @@ class _ClashButtonState extends State<ClashButton> {
   }
 
   void _handleTapUp(TapUpDetails details) {
-    if (!widget.enabled || widget.onPressed == null) return;
+    if (!_active) return;
     setState(() => _isPressed = false);
     widget.onPressed?.call();
   }
@@ -115,12 +122,19 @@ class _ClashButtonState extends State<ClashButton> {
     const double bevelDepth = 5.0;
     final double pressOffset = _isPressed ? 4.0 : 0.0;
 
-    return GestureDetector(
-      onTapDown: widget.enabled && widget.onPressed != null ? _handleTapDown : null,
-      onTapUp: widget.enabled && widget.onPressed != null ? _handleTapUp : null,
+    // Screen readers see one button with the label, and can press it.
+    return Semantics(
+      button: true,
+      enabled: _active,
+      label: widget.subtitle == null ? widget.text : '${widget.text}. ${widget.subtitle}',
+      onTap: _active ? widget.onPressed : null,
+      excludeSemantics: true,
+      child: GestureDetector(
+      onTapDown: _active ? _handleTapDown : null,
+      onTapUp: _active ? _handleTapUp : null,
       onTapCancel: _handleTapCancel,
       child: Opacity(
-        opacity: widget.enabled && widget.onPressed != null ? 1.0 : 0.5,
+        opacity: _active ? 1.0 : (widget.isLoading ? 0.85 : 0.5),
         child: SizedBox(
           width: widget.width,
           height: effectiveHeight + bevelDepth,
@@ -180,10 +194,22 @@ class _ClashButtonState extends State<ClashButton> {
                         ),
                       ),
 
-                      // Content: Icon + Text + Subtitle
+                      // Content: Icon + Text + Subtitle (or a spinner)
+                      if (widget.isLoading)
+                        Center(
+                          child: SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: colors.textColor,
+                            ),
+                          ),
+                        )
+                      else
                       Center(
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.center,
                             mainAxisSize: MainAxisSize.min,
@@ -197,7 +223,12 @@ class _ClashButtonState extends State<ClashButton> {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Text(
+                                    // Shrink the label to fit a narrow
+                                    // button rather than cutting it to
+                                    // "BATTLE N...".
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
                                       widget.text,
                                       style: TextStyle(
                                         color: colors.textColor,
@@ -213,7 +244,7 @@ class _ClashButtonState extends State<ClashButton> {
                                         ],
                                       ),
                                       maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                     ),
                                     if (widget.subtitle != null) ...[
                                       const SizedBox(height: 1),
@@ -242,6 +273,7 @@ class _ClashButtonState extends State<ClashButton> {
             ],
           ),
         ),
+      ),
       ),
     );
   }
