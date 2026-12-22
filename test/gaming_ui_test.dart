@@ -1,11 +1,22 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:chess_app/main.dart';
 import 'package:chess_app/models/board_theme.dart';
 import 'package:chess_app/services/auth_service.dart';
 import 'package:chess_app/services/community_service.dart';
 import 'package:chess_app/services/shop_service.dart';
+
+/// A JSON answer in UTF-8, like the real server sends.
+http.Response _res(String body, int status) => http.Response(
+      body,
+      status,
+      headers: {'content-type': 'application/json; charset=utf-8'},
+    );
 
 void main() {
   setUp(() async {
@@ -64,13 +75,43 @@ void main() {
       expect(find.text('Online • Blitz'), findsOneWidget);
     });
 
-    testWidgets('Mobile Login: demo OTP 1234 verifies and unlocks app', (tester) async {
+    testWidgets('Mobile Login: the texted code verifies with the server and unlocks app', (tester) async {
       tester.view.physicalSize = const Size(800, 1200);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() {
         tester.view.resetPhysicalSize();
         tester.view.resetDevicePixelRatio();
+        AuthService().debugUseHttpClient(null);
       });
+
+      // Stand-in server: it texts a code and only accepts that code.
+      final asked = <String>[];
+      AuthService().debugUseHttpClient(MockClient((request) async {
+        asked.add(request.url.path);
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (request.url.path == '/api/auth/otp/request') {
+          return _res(jsonEncode({'success': true, 'codeLength': 6}), 200);
+        }
+        if (body['otp'] != '482913') {
+          return _res(jsonEncode({'success': false, 'message': 'That code is not right.'}), 400);
+        }
+        return _res(jsonEncode({
+            'success': true,
+            'token': 'a' * 64,
+            'user': {
+              'id': 'phone_919999988888',
+              'name': body['name'],
+              'phoneNumber': body['phoneNumber'],
+              'avatar': '♚',
+              'rating': 1200,
+              'coins': 600,
+              'gems': 50,
+              'isGuest': false,
+            },
+          }),
+          200,
+        );
+      }));
 
       await tester.pumpWidget(const ChessApp());
       await tester.pumpAndSettle();
@@ -84,22 +125,32 @@ void main() {
       await tester.enterText(phoneField, '+91 99999 88888');
       await tester.pumpAndSettle();
 
-      // Request OTP
-      final getOtpButton = find.text('GET DEMO OTP');
-      await tester.ensureVisible(getOtpButton);
-      await tester.tap(getOtpButton);
+      // Ask for a code
+      final sendButton = find.text('SEND CODE');
+      await tester.ensureVisible(sendButton);
+      await tester.tap(sendButton);
       await tester.pumpAndSettle();
+      expect(find.text('Code sent by SMS'), findsOneWidget);
+      expect(find.textContaining('1234'), findsNothing);
 
-      expect(find.text('Demo OTP Generated: 1234'), findsOneWidget);
-
-      // Verify OTP
+      // A wrong code does not sign in.
+      await tester.enterText(find.byType(TextField).last, '111111');
       final verifyButton = find.text('VERIFY & PLAY NOW');
       await tester.ensureVisible(verifyButton);
       await tester.tap(verifyButton);
       await tester.pumpAndSettle();
+      expect(AuthService().isLoggedIn, isFalse);
 
+      // The texted code does.
+      await tester.enterText(find.byType(TextField).last, '482913');
+      await tester.ensureVisible(verifyButton);
+      await tester.tap(verifyButton);
+      await tester.pumpAndSettle();
+
+      expect(asked.first, '/api/auth/otp/request');
       expect(AuthService().hasProfileStored, isTrue);
       expect(AuthService().isLoggedIn, isTrue);
+      expect(AuthService().authToken, 'a' * 64);
       expect(AuthService().currentUser.phoneNumber, '+91 99999 88888');
       expect(find.text('BATTLE NOW'), findsOneWidget);
     });

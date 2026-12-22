@@ -519,7 +519,7 @@ class _ProfileTabState extends State<ProfileTab> {
                 if (user.isGuest) ...[
                   ClashButton(
                     text: 'LINK MOBILE NUMBER',
-                    subtitle: 'Save progress across devices (Demo OTP 1234)',
+                    subtitle: 'Save progress across devices',
                     style: ClashButtonStyle.green,
                     height: 48,
                     onPressed: () async {

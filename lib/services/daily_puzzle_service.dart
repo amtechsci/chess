@@ -192,7 +192,9 @@ class DailyPuzzleService extends ChangeNotifier {
     if (!payReward) {
       return DailyPuzzleReward(coins: 0, xp: 0, streak: streak);
     }
-    await AuthService().awardPuzzle(coinsReward: rewardCoins, xpReward: rewardXp);
+    // With a server account the server pays this, once a day.
+    final paid = await AuthService().awardPuzzle(coinsReward: rewardCoins, xpReward: rewardXp);
+    if (!paid) return DailyPuzzleReward(coins: 0, xp: 0, streak: streak);
     return DailyPuzzleReward(coins: rewardCoins, xp: rewardXp, streak: streak);
   }
 

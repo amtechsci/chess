@@ -259,7 +259,8 @@ class UserProfile {
   void awardDailyBonus({int coinsReward = 200, int xpReward = 30}) {
     coins += coinsReward;
     xp += xpReward;
-    lastDailyBonusDate = DateTime.now().toIso8601String().substring(0, 10);
+    // UTC, the same day the server counts in.
+    lastDailyBonusDate = DateTime.now().toUtc().toIso8601String().substring(0, 10);
   }
 
   Map<String, dynamic> toMap() {

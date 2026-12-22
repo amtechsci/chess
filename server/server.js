@@ -10,8 +10,51 @@ const PORT = process.env.PORT || 8080;
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017';
 const DB_NAME = process.env.DB_NAME || 'chess_db';
 
-// Fixed demo code so the app can be tested without an SMS provider.
-const DEMO_OTP = '1234';
+// Phone sign-in codes. Each request makes a fresh random code that lasts a few
+// minutes and allows only a few wrong tries. The code is sent by an SMS
+// gateway set with OTP_WEBHOOK_URL. With no gateway, phone sign-in is off,
+// except in local testing with OTP_DEV_MODE=1 (never when NODE_ENV=production),
+// where the code comes back in the response so it can be typed in.
+const OTP_LENGTH = 6;
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_RESEND_MS = Math.max(0, Number(process.env.OTP_RESEND_MS ?? 30 * 1000));
+const OTP_WEBHOOK_URL = process.env.OTP_WEBHOOK_URL || '';
+const OTP_WEBHOOK_TOKEN = process.env.OTP_WEBHOOK_TOKEN || '';
+const OTP_DEV_MODE = process.env.OTP_DEV_MODE === '1' && process.env.NODE_ENV !== 'production';
+
+// Prices and rewards the server charges and pays. The app shows the same
+// numbers, but only these count.
+const THEME_PRICES = {
+  emerald_green: 0,
+  classic_wood: 300,
+  modern_slate: 600,
+  midnight_dark: 1000,
+  royal_marble: 1800,
+  cyber_neon: 3000,
+};
+const PIECE_SET_PRICES = {
+  classic_staunton: 0,
+  neo_geometric: 400,
+  royal_gilded: 900,
+  cyber_hologram: 1500,
+};
+const SHOP_OFFERS = {
+  deal_daily_free: { coinsReward: 150, daily: true },
+  deal_tactician_cache: { coinsReward: 500, priceGems: 15, daily: true },
+  deal_royal_mystery: { coinsReward: 1200, gemsReward: 25, priceCoins: 600, daily: true },
+  bundle_pouch: { coinsReward: 500, priceGems: 25 },
+  bundle_coffer: { coinsReward: 1200, priceGems: 50 },
+  bundle_vault: { coinsReward: 2800, priceGems: 100 },
+  bundle_treasury: { coinsReward: 6500, priceGems: 200 },
+  bundle_hoard: { coinsReward: 15000, priceGems: 400 },
+  pack_cyber_neon: { coinsReward: 500, priceGems: 60, unlockThemeId: 'cyber_neon', unlockAvatar: '⚡' },
+  pack_royal_dynasty: { coinsReward: 800, priceGems: 50, unlockThemeId: 'royal_marble', unlockAvatar: '👑' },
+  pack_beast_masters: { coinsReward: 1000, priceGems: 40, unlockAvatar: '🦁' },
+};
+const DAILY_BONUS_REWARD = { coins: 200, xp: 30 };
+const DAILY_PUZZLE_REWARD = { coins: 150, xp: 50 };
+
 const ALLOWED_TIMES = new Set([0, 60, 180, 300, 600, 900]);
 const CLUB_COST = 500;
 
@@ -104,7 +147,31 @@ function publicUser(user) {
     isGuest: !!user.isGuest,
     clubId: user.clubId || null,
     lastChestClaimAt: user.lastChestClaimAt || 0,
+    lastDailyPuzzleDate: user.lastDailyPuzzleDate || '',
+    shopDealsDay: user.shopDealsDay || '',
+    shopDealsClaimed: Array.isArray(user.shopDealsClaimed) ? user.shopDealsClaimed : [],
   };
+}
+
+function ownsTheme(user, themeId) {
+  return themeId === 'emerald_green' || (Array.isArray(user.unlockedThemes) && user.unlockedThemes.includes(themeId));
+}
+
+function ownsPieceSet(user, pieceSetId) {
+  return pieceSetId === 'classic_staunton'
+    || (Array.isArray(user.unlockedPieceSets) && user.unlockedPieceSets.includes(pieceSetId));
+}
+
+function unlockTheme(user, themeId) {
+  const list = Array.isArray(user.unlockedThemes) ? user.unlockedThemes.slice() : ['emerald_green'];
+  if (!list.includes(themeId)) list.push(themeId);
+  user.unlockedThemes = list;
+}
+
+function unlockPieceSet(user, pieceSetId) {
+  const list = Array.isArray(user.unlockedPieceSets) ? user.unlockedPieceSets.slice() : ['classic_staunton'];
+  if (!list.includes(pieceSetId)) list.push(pieceSetId);
+  user.unlockedPieceSets = list;
 }
 
 function chestReadyAt(user) {
@@ -147,6 +214,9 @@ function blankUser({ id, name, phoneNumber, avatar, isGuest }) {
     lastChestClaimAt: 0,
     practiceRewardDay: '',
     practiceRewardsToday: 0,
+    lastDailyPuzzleDate: '',
+    shopDealsDay: '',
+    shopDealsClaimed: [],
     settledGames: [],
     authToken: null,
     createdAt: new Date(),
@@ -253,6 +323,66 @@ function allowAuthAttempt(req) {
   authHits.set(ip, hit);
   return hit.count <= 30;
 }
+
+// Pending phone codes, keyed by the phone's digits. Only a hash of each code
+// is kept.
+const otpCodes = new Map();
+
+function phoneDigits(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.length >= 6 && digits.length <= 15 ? digits : '';
+}
+
+function hashOtp(digits, code) {
+  return crypto.createHash('sha256').update(`${digits}:${code}`).digest();
+}
+
+function phoneSignInEnabled() {
+  return !!OTP_WEBHOOK_URL || OTP_DEV_MODE;
+}
+
+async function deliverOtp(phoneNumber, code) {
+  if (!OTP_WEBHOOK_URL) return;
+  const res = await fetch(OTP_WEBHOOK_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(OTP_WEBHOOK_TOKEN ? { Authorization: `Bearer ${OTP_WEBHOOK_TOKEN}` } : {}),
+    },
+    body: JSON.stringify({ phoneNumber, code, message: `Your Chess sign-in code is ${code}` }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`SMS gateway answered ${res.status}`);
+}
+
+// Checks a code once. A right code is used up; wrong ones count toward the
+// limit, after which a new code has to be requested.
+function checkOtp(digits, code, now) {
+  const entry = otpCodes.get(digits);
+  if (!entry || now > entry.expiresAt) {
+    otpCodes.delete(digits);
+    return 'expired';
+  }
+  if (entry.attempts >= OTP_MAX_ATTEMPTS) {
+    otpCodes.delete(digits);
+    return 'locked';
+  }
+  entry.attempts += 1;
+  const given = hashOtp(digits, String(code || '').trim());
+  if (!crypto.timingSafeEqual(given, entry.hash)) return 'wrong';
+  otpCodes.delete(digits);
+  return 'ok';
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [digits, entry] of otpCodes) {
+    if (now > entry.expiresAt) otpCodes.delete(digits);
+  }
+  for (const [ip, hit] of authHits) {
+    if (now > hit.reset) authHits.delete(ip);
+  }
+}, 60 * 1000).unref();
 
 const TITLES = [
   'Grandmaster', 'Royal', 'Blitz', 'Shadow', 'Iron', 'Mystic',
@@ -390,6 +520,52 @@ app.post('/api/auth/guest', async (req, res) => {
   }
 });
 
+app.post('/api/auth/otp/request', async (req, res) => {
+  try {
+    if (!allowAuthAttempt(req)) {
+      return res.status(429).json({ success: false, message: 'Too many attempts. Try again shortly.' });
+    }
+    if (!phoneSignInEnabled()) {
+      return res.status(503).json({
+        success: false,
+        message: 'Phone sign-in is not available yet. You can play as a guest.',
+      });
+    }
+
+    const cleanPhone = String(req.body?.phoneNumber || '').trim().slice(0, 20);
+    const digits = phoneDigits(cleanPhone);
+    if (!digits) {
+      return res.status(400).json({ success: false, message: 'Enter a valid phone number' });
+    }
+
+    const now = Date.now();
+    const existing = otpCodes.get(digits);
+    if (existing && now < existing.expiresAt && now - existing.sentAt < OTP_RESEND_MS) {
+      return res.status(429).json({
+        success: false,
+        message: 'A code was just sent. Wait a moment before asking for another.',
+        retryInMs: OTP_RESEND_MS - (now - existing.sentAt),
+      });
+    }
+
+    const code = String(crypto.randomInt(0, 10 ** OTP_LENGTH)).padStart(OTP_LENGTH, '0');
+    await deliverOtp(cleanPhone, code);
+    otpCodes.set(digits, {
+      hash: hashOtp(digits, code),
+      expiresAt: now + OTP_TTL_MS,
+      sentAt: now,
+      attempts: 0,
+    });
+
+    const payload = { success: true, expiresInMs: OTP_TTL_MS, codeLength: OTP_LENGTH };
+    if (OTP_DEV_MODE) payload.devCode = code;
+    res.json(payload);
+  } catch (err) {
+    console.error('[ChessServer] Error in /api/auth/otp/request:', err.message);
+    res.status(502).json({ success: false, message: 'Could not send the code. Try again.' });
+  }
+});
+
 app.post('/api/auth/login', async (req, res) => {
   try {
     if (!allowAuthAttempt(req)) {
@@ -397,15 +573,19 @@ app.post('/api/auth/login', async (req, res) => {
     }
 
     const cleanPhone = String(req.body?.phoneNumber || '').trim().slice(0, 20);
-    const cleanOtp = String(req.body?.otp || '').trim();
-    if (!cleanPhone) {
-      return res.status(400).json({ success: false, message: 'Phone number is required' });
+    const digits = phoneDigits(cleanPhone);
+    if (!digits) {
+      return res.status(400).json({ success: false, message: 'Enter a valid phone number' });
     }
-    if (cleanOtp !== DEMO_OTP) {
-      return res.status(400).json({ success: false, message: 'Invalid OTP code. Use demo code: 1234' });
+    const check = checkOtp(digits, req.body?.otp, Date.now());
+    if (check === 'wrong') {
+      return res.status(400).json({ success: false, message: 'That code is not right. Check it and try again.' });
+    }
+    if (check !== 'ok') {
+      return res.status(400).json({ success: false, message: 'That code has run out. Ask for a new one.' });
     }
 
-    const userId = `phone_${cleanPhone.replace(/\D/g, '')}`;
+    const userId = `phone_${digits}`;
     let user = null;
     if (usersCollection) {
       user = await usersCollection.findOne({ $or: [{ id: userId }, { phoneNumber: cleanPhone }] });
@@ -456,11 +636,14 @@ app.post('/api/user/profile', async (req, res) => {
 
     if (req.body?.name) user.name = cleanName(req.body.name, user.name);
     if (req.body?.avatar) user.avatar = cleanAvatar(req.body.avatar);
+    // Only something the player owns can be equipped.
     if (req.body?.equippedThemeId) {
-      user.equippedThemeId = cleanKey(req.body.equippedThemeId, user.equippedThemeId);
+      const themeId = cleanKey(req.body.equippedThemeId, '');
+      if (themeId && ownsTheme(user, themeId)) user.equippedThemeId = themeId;
     }
     if (req.body?.equippedPieceSetId) {
-      user.equippedPieceSetId = cleanKey(req.body.equippedPieceSetId, user.equippedPieceSetId);
+      const pieceSetId = cleanKey(req.body.equippedPieceSetId, '');
+      if (pieceSetId && ownsPieceSet(user, pieceSetId)) user.equippedPieceSetId = pieceSetId;
     }
     user.updatedAt = new Date();
     await saveUser(user);
@@ -468,6 +651,154 @@ app.post('/api/user/profile', async (req, res) => {
   } catch (err) {
     console.error('[ChessServer] Error updating profile:', err);
     res.status(500).json({ success: false, message: 'Error updating profile' });
+  }
+});
+
+// Everything below changes coins or gems. The server checks the price and
+// the balance and sends back the whole profile, which the app then shows, so
+// the phone and the server always agree.
+function walletError(res, status, code, message, user) {
+  return res.status(status).json({ success: false, code, message, user: publicUser(user) });
+}
+
+app.post('/api/user/themes/buy', async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const themeId = cleanKey(req.body?.themeId, '');
+    if (!themeId || !Object.prototype.hasOwnProperty.call(THEME_PRICES, themeId)) {
+      return walletError(res, 404, 'unknown_item', 'That theme does not exist', user);
+    }
+    if (!ownsTheme(user, themeId)) {
+      const price = THEME_PRICES[themeId];
+      if ((user.coins || 0) < price) {
+        return walletError(res, 400, 'not_enough_coins', 'Not enough coins', user);
+      }
+      user.coins -= price;
+      unlockTheme(user, themeId);
+    }
+    user.equippedThemeId = themeId;
+    user.updatedAt = new Date();
+    await saveUser(user);
+    res.json({ success: true, user: publicUser(user) });
+  } catch (err) {
+    console.error('[ChessServer] Error buying theme:', err);
+    res.status(500).json({ success: false, message: 'Error buying theme' });
+  }
+});
+
+app.post('/api/user/piece-sets/buy', async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const pieceSetId = cleanKey(req.body?.pieceSetId, '');
+    if (!pieceSetId || !Object.prototype.hasOwnProperty.call(PIECE_SET_PRICES, pieceSetId)) {
+      return walletError(res, 404, 'unknown_item', 'That piece set does not exist', user);
+    }
+    if (!ownsPieceSet(user, pieceSetId)) {
+      const price = PIECE_SET_PRICES[pieceSetId];
+      if ((user.coins || 0) < price) {
+        return walletError(res, 400, 'not_enough_coins', 'Not enough coins', user);
+      }
+      user.coins -= price;
+      unlockPieceSet(user, pieceSetId);
+    }
+    user.equippedPieceSetId = pieceSetId;
+    user.updatedAt = new Date();
+    await saveUser(user);
+    res.json({ success: true, user: publicUser(user) });
+  } catch (err) {
+    console.error('[ChessServer] Error buying piece set:', err);
+    res.status(500).json({ success: false, message: 'Error buying piece set' });
+  }
+});
+
+app.post('/api/shop/buy', async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const offerId = cleanKey(req.body?.offerId, '');
+    const offer = offerId && Object.prototype.hasOwnProperty.call(SHOP_OFFERS, offerId) ? SHOP_OFFERS[offerId] : null;
+    if (!offer) {
+      return walletError(res, 404, 'unknown_item', 'That offer does not exist', user);
+    }
+
+    const day = utcDay(Date.now());
+    const claimed = user.shopDealsDay === day && Array.isArray(user.shopDealsClaimed)
+      ? user.shopDealsClaimed.slice()
+      : [];
+    if (offer.daily && claimed.includes(offerId)) {
+      return walletError(res, 409, 'already_claimed', 'You already took this deal today', user);
+    }
+    if ((offer.priceGems || 0) > (user.gems || 0)) {
+      return walletError(res, 400, 'not_enough_gems', 'Not enough gems', user);
+    }
+    if ((offer.priceCoins || 0) > (user.coins || 0)) {
+      return walletError(res, 400, 'not_enough_coins', 'Not enough coins', user);
+    }
+
+    user.gems = (user.gems || 0) - (offer.priceGems || 0) + (offer.gemsReward || 0);
+    user.coins = (user.coins || 0) - (offer.priceCoins || 0) + (offer.coinsReward || 0);
+    if (offer.unlockThemeId) {
+      unlockTheme(user, offer.unlockThemeId);
+      user.equippedThemeId = offer.unlockThemeId;
+    }
+    if (offer.unlockAvatar) user.avatar = offer.unlockAvatar;
+    if (offer.daily) {
+      claimed.push(offerId);
+      user.shopDealsDay = day;
+      user.shopDealsClaimed = claimed;
+    }
+    user.updatedAt = new Date();
+    await saveUser(user);
+    res.json({ success: true, user: publicUser(user) });
+  } catch (err) {
+    console.error('[ChessServer] Error buying shop offer:', err);
+    res.status(500).json({ success: false, message: 'Error buying offer' });
+  }
+});
+
+// Daily login bonus: once per UTC day.
+app.post('/api/user/daily-bonus/claim', async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const day = utcDay(Date.now());
+    if (user.lastDailyBonusDate === day) {
+      return walletError(res, 409, 'already_claimed', 'You already took today\'s bonus', user);
+    }
+    user.coins = (user.coins || 0) + DAILY_BONUS_REWARD.coins;
+    user.xp = (user.xp || 0) + DAILY_BONUS_REWARD.xp;
+    user.lastDailyBonusDate = day;
+    user.updatedAt = new Date();
+    await saveUser(user);
+    res.json({ success: true, reward: { ...DAILY_BONUS_REWARD }, user: publicUser(user) });
+  } catch (err) {
+    console.error('[ChessServer] Error claiming daily bonus:', err);
+    res.status(500).json({ success: false, message: 'Error claiming bonus' });
+  }
+});
+
+// Daily puzzle reward. The puzzle is solved on the phone, so the server can
+// only make sure it pays once per UTC day.
+app.post('/api/user/daily-puzzle/claim', async (req, res) => {
+  try {
+    const user = await requireUser(req, res);
+    if (!user) return;
+    const day = utcDay(Date.now());
+    if (user.lastDailyPuzzleDate === day) {
+      return walletError(res, 409, 'already_claimed', 'You already took today\'s puzzle reward', user);
+    }
+    user.coins = (user.coins || 0) + DAILY_PUZZLE_REWARD.coins;
+    user.xp = (user.xp || 0) + DAILY_PUZZLE_REWARD.xp;
+    user.puzzlesSolved = (user.puzzlesSolved || 0) + 1;
+    user.lastDailyPuzzleDate = day;
+    user.updatedAt = new Date();
+    await saveUser(user);
+    res.json({ success: true, reward: { ...DAILY_PUZZLE_REWARD }, user: publicUser(user) });
+  } catch (err) {
+    console.error('[ChessServer] Error claiming puzzle reward:', err);
+    res.status(500).json({ success: false, message: 'Error claiming puzzle reward' });
   }
 });
 

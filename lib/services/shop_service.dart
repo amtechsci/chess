@@ -210,6 +210,19 @@ class ShopService extends ChangeNotifier {
       return false;
     }
 
+    // With a server account the server checks the price and pays out, and
+    // the profile it sends back is what the app shows.
+    if (auth.hasServerAccount) {
+      final result = await auth.buyShopOffer(offer.id);
+      final alreadyTaken = result.code == 'already_claimed';
+      if (offer.isDailyDeal && (result.ok || alreadyTaken)) {
+        _claimedDealsToday.add(offer.id);
+        await _saveClaimedDeals();
+        notifyListeners();
+      }
+      return result.ok;
+    }
+
     // Verify balances
     if (offer.priceGems > 0 && user.gems < offer.priceGems) {
       return false;
