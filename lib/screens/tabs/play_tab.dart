@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../bot/chess_bot.dart';
 import '../../engine/chess_piece.dart';
 import '../../models/elo_division.dart';
-import '../../models/online_persona.dart';
 import '../../models/user_profile.dart';
 import '../../services/auth_service.dart';
 import '../../widgets/buttons/clash_button.dart';
@@ -13,6 +13,7 @@ import '../daily_puzzle_screen.dart';
 import '../../services/daily_puzzle_service.dart';
 import '../friends_screen.dart';
 import '../game_screen.dart';
+import '../online_lobby_screen.dart';
 
 enum SelectedBattleMode {
   onlineBlitz(title: 'Online • Blitz', icon: '♟️', badge: '3m', mode: GameMode.online),
@@ -35,6 +36,25 @@ enum SelectedBattleMode {
     required this.mode,
   });
 }
+
+/// The clock an online mode starts with, in seconds (0 means untimed).
+int onlineSecondsForMode(SelectedBattleMode mode) {
+  switch (mode) {
+    case SelectedBattleMode.onlineBullet:
+      return 60;
+    case SelectedBattleMode.onlineRapid:
+      return 600;
+    case SelectedBattleMode.onlineNoTime:
+      return 0;
+    case SelectedBattleMode.onlineBlitz:
+    default:
+      return 180;
+  }
+}
+
+/// Bump this when the News text changes, so the dot shows again once.
+const int kNewsVersion = 2;
+const String kNewsSeenKey = 'news_seen_version';
 
 class PlayTab extends StatefulWidget {
   final VoidCallback? onSwitchToShop;
@@ -65,6 +85,8 @@ class _PlayTabState extends State<PlayTab> {
   // Keeps the chest countdown on the Play tab up to date.
   Timer? _chestTicker;
   bool _claimingChest = false;
+  // The News dot shows until the player has read the current news.
+  bool _newsUnread = false;
 
   @override
   void initState() {
@@ -72,6 +94,23 @@ class _PlayTabState extends State<PlayTab> {
     _chestTicker = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) setState(() {});
     });
+    _loadNewsSeen();
+  }
+
+  Future<void> _loadNewsSeen() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final seen = prefs.getInt(kNewsSeenKey) ?? 0;
+      if (mounted) setState(() => _newsUnread = seen < kNewsVersion);
+    } catch (_) {}
+  }
+
+  Future<void> _markNewsSeen() async {
+    if (mounted) setState(() => _newsUnread = false);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(kNewsSeenKey, kNewsVersion);
+    } catch (_) {}
   }
 
   @override
@@ -452,9 +491,7 @@ class _PlayTabState extends State<PlayTab> {
   }
 
   void _startOnlineMatchModal() {
-    int selectedTimeSeconds = 180; // Default Blitz 3 min
-    PieceColor selectedColor = PieceColor.white;
-    bool isRandomColor = true;
+    int selectedTimeSeconds = onlineSecondsForMode(_currentMode);
 
     showModalBottomSheet(
       context: context,
@@ -474,15 +511,18 @@ class _PlayTabState extends State<PlayTab> {
                   Row(
                     children: [
                       const Text('⚡ ', style: TextStyle(fontSize: 18)),
-                      const Text(
-                        'Play Online Match',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
+                      const Expanded(
+                        child: Text(
+                          'Play Online Match',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
-                      const Spacer(),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
@@ -491,6 +531,7 @@ class _PlayTabState extends State<PlayTab> {
                           border: Border.all(color: const Color(0xFF2ED573)),
                         ),
                         child: const Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
                             Text('● ', style: TextStyle(color: Color(0xFF2ED573), fontSize: 10)),
                             Text('LIVE', style: TextStyle(color: Color(0xFF2ED573), fontSize: 9.5, fontWeight: FontWeight.bold)),
@@ -541,84 +582,9 @@ class _PlayTabState extends State<PlayTab> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Color Picker
-                  const Text('Play As', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => setModalState(() {
-                            isRandomColor = false;
-                            selectedColor = PieceColor.white;
-                          }),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: (!isRandomColor && selectedColor == PieceColor.white)
-                                  ? const Color(0xFF45AAF2)
-                                  : const Color(0xFF1E283C),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Center(
-                              child: Text(
-                                '♔ White',
-                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => setModalState(() => isRandomColor = true),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: isRandomColor
-                                  ? const Color(0xFFFFD700)
-                                  : const Color(0xFF1E283C),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Center(
-                              child: Text(
-                                '🎲 Random',
-                                style: TextStyle(
-                                  color: isRandomColor ? Colors.black : Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () => setModalState(() {
-                            isRandomColor = false;
-                            selectedColor = PieceColor.black;
-                          }),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: (!isRandomColor && selectedColor == PieceColor.black)
-                                  ? const Color(0xFF45AAF2)
-                                  : const Color(0xFF1E283C),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Center(
-                              child: Text(
-                                '♚ Black',
-                                style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
+                  const Text(
+                    'You play a real person on the same clock. Colors are picked at random.',
+                    style: TextStyle(color: Colors.white60, fontSize: 12),
                   ),
                   const SizedBox(height: 20),
 
@@ -628,11 +594,7 @@ class _PlayTabState extends State<PlayTab> {
                     height: 48,
                     onPressed: () {
                       Navigator.of(ctx).pop();
-                      _startOnlineMatchmaking(
-                        selectedTimeSeconds: selectedTimeSeconds,
-                        selectedColor: selectedColor,
-                        isRandomColor: isRandomColor,
-                      );
+                      _startOnlineMatchmaking(selectedTimeSeconds);
                     },
                   ),
                 ],
@@ -644,49 +606,28 @@ class _PlayTabState extends State<PlayTab> {
     );
   }
 
-  void _startOnlineMatchmaking({
-    required int selectedTimeSeconds,
-    required PieceColor selectedColor,
-    required bool isRandomColor,
-  }) {
-    final user = AuthService().currentUser;
-    final division = EloDivision.getDivision(user.rating);
+  /// RANKED starts a rated online game on the selected online clock (Blitz
+  /// when an offline mode is selected). Guests are told it will be unrated.
+  void _startRankedMatch() {
+    final seconds = _currentMode.mode == GameMode.online && _currentMode != SelectedBattleMode.playWithFriends
+        ? onlineSecondsForMode(_currentMode)
+        : 180;
+    if (!AuthService().isLoggedIn) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Ranked games need a phone account. As a guest, this game is unrated.'),
+        ),
+      );
+    }
+    _startOnlineMatchmaking(seconds);
+  }
 
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (searchCtx) {
-        return _MatchmakingSearchDialog(
-          userRating: user.rating,
-          userName: user.name,
-          divisionName: division.name,
-          timeControlSeconds: selectedTimeSeconds,
-          selectedColor: selectedColor,
-          isRandomColor: isRandomColor,
-          onMatched: (persona, finalColor) {
-            Navigator.of(searchCtx).pop();
-            Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (c) => GameScreen(
-                  mode: GameMode.online,
-                  isSimulatedOnline: true,
-                  playerColor: finalColor,
-                  botDifficulty: persona.difficulty,
-                  initialTimeSeconds: selectedTimeSeconds,
-                  whitePlayerName: finalColor == PieceColor.white
-                      ? '${user.name} (${user.rating})'
-                      : persona.displayNameWithRating,
-                  blackPlayerName: finalColor == PieceColor.black
-                      ? '${user.name} (${user.rating})'
-                      : persona.displayNameWithRating,
-                  opponentRating: persona.rating,
-                ),
-              ),
-            );
-          },
-          onCancel: () => Navigator.of(searchCtx).pop(),
-        );
-      },
+  /// Opens the real online lobby and starts looking for a person to play.
+  void _startOnlineMatchmaking(int selectedTimeSeconds) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (c) => OnlineLobbyScreen(autoQuickMatchSeconds: selectedTimeSeconds),
+      ),
     );
   }
 
@@ -906,17 +847,17 @@ class _PlayTabState extends State<PlayTab> {
         title: const Row(
           children: [
             Text('👑 '),
-            Text('Weekend Blitz Tourney', style: TextStyle(color: Colors.white, fontSize: 17)),
+            Text('Tournaments', style: TextStyle(color: Colors.white, fontSize: 17)),
           ],
         ),
         content: const Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Prize Pool: 🪙 5,000 Coins + 💎 100 Gems', style: TextStyle(color: Color(0xFFFFD700), fontWeight: FontWeight.bold)),
+            Text('Coming soon', style: TextStyle(color: Color(0xFFFFD700), fontWeight: FontWeight.bold)),
             SizedBox(height: 8),
             Text(
-              'Tournament starts Saturday 6:00 PM UTC. Play 10 rapid/blitz matches and climb the global tournament leaderboard for exclusive badges!',
+              'There is no tournament running yet. Until then, rated online games move you up the leaderboard.',
               style: TextStyle(color: Colors.white70, fontSize: 13),
             ),
           ],
@@ -1020,14 +961,18 @@ class _PlayTabState extends State<PlayTab> {
   }
 
   void _showNewsModal() {
+    _markNewsSeen();
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: const Color(0xFF141A28),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('📰 Grandmaster News & Updates', style: TextStyle(color: Colors.white, fontSize: 16)),
+        title: const Text('📰 News & Updates', style: TextStyle(color: Colors.white, fontSize: 16)),
         content: const Text(
-          '• MongoDB Database integration live!\n• Quick Guest users now have unique random names.\n• Live WebSocket turn synchronization activated.\n• New Clash Royale Arena stage interface.',
+          '• Online games are always against real people. If nobody is free, you can play the computer instead, and those games are unrated.\n'
+          '• Phone sign-in now uses a 6-digit code that works once.\n'
+          '• Your coins and purchases are saved to your account.\n'
+          '• Rated games need a phone account. Guest games are unrated.',
           style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.5),
         ),
         actions: [
@@ -1266,7 +1211,7 @@ class _PlayTabState extends State<PlayTab> {
                                 children: [
                                   _buildMiniRoundButton(Icons.group_outlined, _openFriendsScreen, tooltip: 'Friends'),
                                   const SizedBox(width: 5),
-                                  _buildMiniRoundButton(Icons.description_outlined, _showNewsModal, hasBadge: true, tooltip: 'News'),
+                                  _buildMiniRoundButton(Icons.description_outlined, _showNewsModal, hasBadge: _newsUnread, tooltip: 'News'),
                                   const SizedBox(width: 5),
                                   _buildMiniRoundButton(Icons.menu, _showSettingsModal, tooltip: 'Settings'),
                                 ],
@@ -1439,14 +1384,13 @@ class _PlayTabState extends State<PlayTab> {
                                 ),
                                 const SizedBox(height: 10),
 
-                                // 3 Reward Pouches
+                                // Today's puzzle reward: one a day.
                                 Row(
                                   children: [
-                                    _buildRewardPouchSlot(index: 1, reward: '+150', isClaimed: puzzles.rewardClaimedToday),
-                                    const SizedBox(width: 8),
-                                    _buildRewardPouchSlot(index: 2, reward: '+150', isClaimed: false),
-                                    const SizedBox(width: 8),
-                                    _buildRewardPouchSlot(index: 3, reward: '+150', isClaimed: false),
+                                    _buildRewardPouchSlot(
+                                      reward: puzzles.rewardClaimedToday ? 'Claimed today' : '+150 today',
+                                      isClaimed: puzzles.rewardClaimedToday,
+                                    ),
                                   ],
                                 ),
                               ],
@@ -1585,11 +1529,11 @@ class _PlayTabState extends State<PlayTab> {
                           ),
                           const SizedBox(width: 8),
 
-                          // 3. Right Ranked / Trophy Road Button
+                          // 3. Right Ranked Button: a rated online game
                           Expanded(
                             flex: 3,
                             child: InkWell(
-                              onTap: _showTrophyRoadModal,
+                              onTap: _startRankedMatch,
                               borderRadius: BorderRadius.circular(16),
                               child: Stack(
                                 clipBehavior: Clip.none,
@@ -1692,8 +1636,13 @@ class _PlayTabState extends State<PlayTab> {
     );
   }
 
+  /// The player's real level and XP toward the next one.
   Widget _buildChessPassBanner() {
-    return Container(
+    final user = AuthService().currentUser;
+    return Semantics(
+      label: 'Level ${user.level}, ${user.currentLevelXp} of ${user.xpForNextLevel} XP',
+      excludeSemantics: true,
+      child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
       decoration: BoxDecoration(
         color: const Color(0xFF162132),
@@ -1709,29 +1658,28 @@ class _PlayTabState extends State<PlayTab> {
               color: const Color(0xFFFF9500),
               borderRadius: BorderRadius.circular(4),
             ),
-            child: const Text(
-              '79',
-              style: TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.w900),
+            child: Text(
+              '${user.level}',
+              style: const TextStyle(color: Colors.black, fontSize: 10, fontWeight: FontWeight.w900),
             ),
           ),
           const SizedBox(width: 5),
-          const Column(
+          Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                'CHESS PASS',
+              const Text(
+                'LEVEL',
                 style: TextStyle(color: Color(0xFFFFD700), fontSize: 9, fontWeight: FontWeight.w900),
               ),
               Text(
-                '7 / 10',
-                style: TextStyle(color: Colors.white60, fontSize: 8.5, fontWeight: FontWeight.bold),
+                '${user.currentLevelXp} / ${user.xpForNextLevel} XP',
+                style: const TextStyle(color: Colors.white60, fontSize: 8.5, fontWeight: FontWeight.bold),
               ),
             ],
           ),
-          const SizedBox(width: 4),
-          const Text('👑', style: TextStyle(fontSize: 12)),
         ],
+      ),
       ),
     );
   }
@@ -1787,7 +1735,7 @@ class _PlayTabState extends State<PlayTab> {
     );
   }
 
-  Widget _buildRewardPouchSlot({required int index, required String reward, required bool isClaimed}) {
+  Widget _buildRewardPouchSlot({required String reward, required bool isClaimed}) {
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1813,178 +1761,6 @@ class _PlayTabState extends State<PlayTab> {
                 fontWeight: FontWeight.bold,
               ),
             ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _MatchmakingSearchDialog extends StatefulWidget {
-  final int userRating;
-  final String userName;
-  final String divisionName;
-  final int timeControlSeconds;
-  final PieceColor selectedColor;
-  final bool isRandomColor;
-  final void Function(OnlinePersona persona, PieceColor assignedColor) onMatched;
-  final VoidCallback onCancel;
-
-  const _MatchmakingSearchDialog({
-    required this.userRating,
-    required this.userName,
-    required this.divisionName,
-    required this.timeControlSeconds,
-    required this.selectedColor,
-    required this.isRandomColor,
-    required this.onMatched,
-    required this.onCancel,
-  });
-
-  @override
-  State<_MatchmakingSearchDialog> createState() => _MatchmakingSearchDialogState();
-}
-
-class _MatchmakingSearchDialogState extends State<_MatchmakingSearchDialog> {
-  Timer? _searchTimer;
-  bool _found = false;
-  OnlinePersona? _matchedPersona;
-  late PieceColor _assignedColor;
-
-  @override
-  void initState() {
-    super.initState();
-    _assignedColor = widget.isRandomColor
-        ? (Random().nextBool() ? PieceColor.white : PieceColor.black)
-        : widget.selectedColor;
-
-    // Search for 2.2 seconds, then match with realistic human bot persona
-    _searchTimer = Timer(const Duration(milliseconds: 2200), () {
-      if (!mounted) return;
-      final persona = OnlinePersona.generateForPlayerRating(widget.userRating);
-      setState(() {
-        _found = true;
-        _matchedPersona = persona;
-      });
-
-      // Brief opponent found reveal before starting match
-      Future.delayed(const Duration(milliseconds: 900), () {
-        if (!mounted) return;
-        widget.onMatched(persona, _assignedColor);
-      });
-    });
-  }
-
-  @override
-  void dispose() {
-    _searchTimer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: const Color(0xFF141A28),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
-        side: const BorderSide(color: Color(0xFF2B3A55), width: 1.5),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (!_found) ...[
-              const SizedBox(
-                width: 48,
-                height: 48,
-                child: CircularProgressIndicator(
-                  strokeWidth: 3.5,
-                  color: Color(0xFF2ED573),
-                ),
-              ),
-              const SizedBox(height: 18),
-              const Text(
-                'Searching for Opponent...',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Matching within ${widget.divisionName} (Rating ~${widget.userRating})',
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white60, fontSize: 12),
-              ),
-              const SizedBox(height: 18),
-              OutlinedButton(
-                onPressed: widget.onCancel,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white70,
-                  side: const BorderSide(color: Colors.white24),
-                ),
-                child: const Text('Cancel Search'),
-              ),
-            ] else ...[
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF2ED573).withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFF2ED573), width: 2),
-                ),
-                child: const Icon(Icons.check, color: Color(0xFF2ED573), size: 36),
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                'Opponent Found!',
-                style: TextStyle(
-                  color: Color(0xFF2ED573),
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1E283C),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF384B6E)),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_matchedPersona!.flag, style: const TextStyle(fontSize: 22)),
-                    const SizedBox(width: 10),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _matchedPersona!.name,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
-                          ),
-                        ),
-                        Text(
-                          'Rating ${_matchedPersona!.rating} • ${_matchedPersona!.country}',
-                          style: const TextStyle(color: Colors.white60, fontSize: 11),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 14),
-              const Text(
-                'Entering match...',
-                style: TextStyle(color: Colors.white54, fontSize: 11),
-              ),
-            ],
           ],
         ),
       ),

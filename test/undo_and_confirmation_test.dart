@@ -5,7 +5,7 @@ import 'package:chess_app/engine/board_position.dart';
 import 'package:chess_app/engine/chess_piece.dart';
 import 'package:chess_app/screens/game_screen.dart';
 import 'package:chess_app/bot/chess_bot.dart';
-import 'package:chess_app/models/online_persona.dart';
+import 'package:chess_app/screens/online_lobby_screen.dart';
 import 'package:chess_app/widgets/chess_clock_widget.dart';
 
 void main() {
@@ -94,17 +94,11 @@ void main() {
     });
   });
 
-  group('OnlinePersona Fallback Matchmaking Tests', () {
-    test('generateForPlayerRating creates lower rating and realistic profile', () {
-      const playerRating = 1200;
-      final persona = OnlinePersona.generateForPlayerRating(playerRating);
-
-      expect(persona.name, isNotEmpty);
-      expect(persona.country, isNotEmpty);
-      expect(persona.flag, isNotEmpty);
-      expect(persona.rating, lessThan(playerRating));
-      expect(persona.rating, greaterThanOrEqualTo(playerRating - 75));
-      expect(persona.rating, lessThanOrEqualTo(playerRating - 30));
+  group('Practice bot offered when nobody is online', () {
+    test('picks a bot level a little below the player', () {
+      expect(practiceDifficultyForRating(900), BotDifficulty.easy);
+      expect(practiceDifficultyForRating(1400), BotDifficulty.easy);
+      expect(practiceDifficultyForRating(1800), BotDifficulty.medium);
     });
   });
 

@@ -28,7 +28,6 @@ class GameScreen extends StatefulWidget {
   final MultiplayerClient? multiplayerClient;
   final String? whitePlayerName;
   final String? blackPlayerName;
-  final bool isSimulatedOnline;
   final int? opponentRating;
 
   const GameScreen({
@@ -40,7 +39,6 @@ class GameScreen extends StatefulWidget {
     this.multiplayerClient,
     this.whitePlayerName,
     this.blackPlayerName,
-    this.isSimulatedOnline = false,
     this.opponentRating,
   });
 
@@ -83,9 +81,12 @@ class _GameScreenState extends State<GameScreen> {
   // Undo & Mistake Coach feedback
   Square? _mistakeSquare;
 
-  bool get _isSimulatedOnline =>
-      widget.mode == GameMode.online &&
-      (widget.multiplayerClient == null || widget.isSimulatedOnline);
+  bool get _isLiveOnline =>
+      widget.mode == GameMode.online && widget.multiplayerClient != null;
+
+  // Set when the server says this online game is unrated (a guest or a
+  // player with no account is in it): nothing is paid and no rating moves.
+  bool _onlineUnrated = false;
 
   @override
   void initState() {
@@ -104,10 +105,8 @@ class _GameScreenState extends State<GameScreen> {
       _startClock();
     }
 
-    if (widget.mode == GameMode.online && widget.multiplayerClient != null && !widget.isSimulatedOnline) {
+    if (_isLiveOnline) {
       _setupMultiplayer();
-    } else if (_isSimulatedOnline && _myColor == PieceColor.black) {
-      _triggerSimulatedOnlineMove();
     } else if (widget.mode == GameMode.vsBot && _myColor == PieceColor.black) {
       // Bot is White and moves first!
       _triggerBotMove();
@@ -246,7 +245,12 @@ class _GameScreenState extends State<GameScreen> {
 
     final status = _statusForServerReason(reason);
     final detail = _detailForServerReason(reason, winner);
-    if (event['persisted'] == true) {
+    if (event['rated'] == false) {
+      // Unrated online game: the server paid nothing, so nothing is
+      // recorded on this phone either.
+      _resultApplied = true;
+      _onlineUnrated = true;
+    } else if (event['persisted'] == true) {
       _resultApplied = true;
       AuthService().applyAuthoritativeResult(event);
     } else {
@@ -487,7 +491,7 @@ class _GameScreenState extends State<GameScreen> {
     _executeMove(finalMove);
 
     // If online with live multiplayer client, broadcast to server
-    if (widget.mode == GameMode.online && widget.multiplayerClient != null && !widget.isSimulatedOnline) {
+    if (_isLiveOnline) {
       widget.multiplayerClient!.sendMove(
         from: finalMove.from.algebraic,
         to: finalMove.to.algebraic,
@@ -495,8 +499,6 @@ class _GameScreenState extends State<GameScreen> {
         san: _lastMove?.san,
         uci: finalMove.uci,
       );
-    } else if (_isSimulatedOnline && !_engine.isGameOver) {
-      _triggerSimulatedOnlineMove();
     }
 
     // If vsBot, trigger Bot's move
@@ -584,56 +586,6 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
-  int _calculateHumanDeliberationMs() {
-    final rand = DateTime.now().microsecondsSinceEpoch;
-    final moveCount = _engine.moveHistory.length;
-    final oppColor = _myColor.opposite;
-    final oppTime = oppColor == PieceColor.white ? _whiteTime : _blackTime;
-
-    // Time scramble: if less than 15s remaining, blitz fast like a real human (1.2s - 2.5s)
-    if (oppTime > 0 && oppTime < 15) {
-      return 1200 + (rand % 1300);
-    }
-
-    final lastMove = _engine.moveHistory.isNotEmpty ? _engine.moveHistory.last : null;
-    final isUnderCheck = _engine.status == GameStatus.check;
-    final wasCaptured = lastMove?.isCapture ?? false;
-
-    // Critical response: in check or after taking a piece, real humans calculate (4.5s - 8.5s)
-    if (isUnderCheck || wasCaptured) {
-      return 4500 + (rand % 4000);
-    }
-
-    // Book openings: first 3 full moves (2.2s - 4.5s)
-    if (moveCount < 6) {
-      return 2200 + (rand % 2300);
-    }
-
-    // Standard middlegame / endgame: real person thinking (3.5s - 7.5s)
-    return 3500 + (rand % 4000);
-  }
-
-  Future<void> _triggerSimulatedOnlineMove() async {
-    if (!mounted || _engine.isGameOver) return;
-    setState(() => _isBotThinking = true);
-
-    // Play like real human: take authentic time depending on board state & time remaining
-    final delayMs = _calculateHumanDeliberationMs();
-    await Future.delayed(Duration(milliseconds: delayMs));
-    if (!mounted || _engine.isGameOver) {
-      if (mounted) setState(() => _isBotThinking = false);
-      return;
-    }
-
-    final bestMove = await _bot.getBestMove(_engine);
-    if (!mounted) return;
-    setState(() => _isBotThinking = false);
-
-    if (bestMove != null && !_engine.isGameOver) {
-      _executeMove(bestMove);
-    }
-  }
-
   void _showGameOverDialog({required GameStatus status, PieceColor? winner, String? detail}) {
     if (_gameOverShown || !mounted) return;
     _gameOverShown = true;
@@ -646,12 +598,12 @@ class _GameScreenState extends State<GameScreen> {
         playerColor: _myColor,
         detail: detail,
         serverRated: widget.mode == GameMode.online,
-        practiceReward: widget.mode == GameMode.online ? null : (_practiceReward ?? PracticeReward.none),
+        practiceReward: widget.mode == GameMode.online
+            ? (_onlineUnrated ? PracticeReward.none : null)
+            : (_practiceReward ?? PracticeReward.none),
         onRematch: () {
-          if (widget.mode == GameMode.online && widget.multiplayerClient != null && !widget.isSimulatedOnline) {
+          if (_isLiveOnline) {
             widget.multiplayerClient?.requestRematch();
-          } else if (_isSimulatedOnline) {
-            _resetGame(swapColors: true);
           } else {
             _resetGame();
           }
@@ -680,6 +632,7 @@ class _GameScreenState extends State<GameScreen> {
       _blackTime = isUntimed ? 0 : widget.initialTimeSeconds;
       _resultApplied = false;
       _gameOverShown = false;
+      _onlineUnrated = false;
       _localGameId = DateTime.now().microsecondsSinceEpoch.toString();
       _practiceReward = null;
       if (newPlayerColor != null) {
@@ -693,9 +646,7 @@ class _GameScreenState extends State<GameScreen> {
     if (!isUntimed) {
       _startClock();
     }
-    if (_isSimulatedOnline && _isFlipped) {
-      _triggerSimulatedOnlineMove();
-    } else if (widget.mode == GameMode.vsBot && _isFlipped) {
+    if (widget.mode == GameMode.vsBot && _isFlipped) {
       _triggerBotMove();
     }
   }
@@ -1253,10 +1204,8 @@ class _GameScreenState extends State<GameScreen> {
     );
 
     if (shouldLeave == true) {
-      if (widget.mode == GameMode.online && widget.multiplayerClient != null && !widget.isSimulatedOnline) {
+      if (_isLiveOnline) {
         widget.multiplayerClient?.resign();
-      } else if (_isSimulatedOnline) {
-        _recordGameResult(GameStatus.resigned, _myColor.opposite);
       }
       return true;
     }
@@ -1299,7 +1248,7 @@ class _GameScreenState extends State<GameScreen> {
     );
 
     if (confirm == true && mounted) {
-      if (widget.mode == GameMode.online && widget.multiplayerClient != null && !widget.isSimulatedOnline) {
+      if (_isLiveOnline) {
         widget.multiplayerClient?.resign();
       } else {
         _engine.resign(_myColor);
@@ -1356,28 +1305,11 @@ class _GameScreenState extends State<GameScreen> {
     );
 
     if (confirm == true && mounted) {
-      if (widget.mode == GameMode.online && widget.multiplayerClient != null && !widget.isSimulatedOnline) {
+      if (_isLiveOnline) {
         widget.multiplayerClient?.offerDraw();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Draw offer sent!')),
         );
-      } else if (_isSimulatedOnline) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Draw offer sent to opponent...')),
-        );
-        Future.delayed(const Duration(milliseconds: 1400), () {
-          if (!mounted || _engine.isGameOver) return;
-          final oppAdvantage = _calculateMaterialAdvantage(_myColor.opposite);
-          if (oppAdvantage <= 1) {
-            _engine.agreeDraw();
-            _recordGameResult(GameStatus.drawAgreed, null);
-            _showGameOverDialog(status: GameStatus.drawAgreed, detail: 'Opponent accepted your draw offer.');
-          } else {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Opponent declined your draw offer.')),
-            );
-          }
-        });
       } else {
         _engine.agreeDraw();
         _recordGameResult(GameStatus.drawAgreed, null);

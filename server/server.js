@@ -1046,6 +1046,7 @@ class Room {
     this.timer = null;
     this.turnStartedAt = 0;
     this.settlePromise = Promise.resolve();
+    this.rated = false;
   }
 
   activePlayer() {
@@ -1107,9 +1108,11 @@ class Room {
     this.isGameOver = false;
     this.drawOfferBy = null;
     this.rematchFrom = null;
+    this.rated = isRatedPairing(this.white, this.black);
     this.startClock();
     const baseInfo = {
       type: 'game_start',
+      rated: this.rated,
       roomCode: this.code,
       white: this.white ? this.white.name : 'White Player',
       black: this.black ? this.black.name : 'Black Player',
@@ -1143,17 +1146,28 @@ class Room {
   }
 
   async settleAndNotify(reason, winner) {
-    const whiteStats = await settlePlayer(this.white, this.black?.rating || 1200, outcomeFor('white', winner));
-    const blackStats = await settlePlayer(this.black, this.white?.rating || 1200, outcomeFor('black', winner));
+    // Take the seats now: a rematch swaps this.white and this.black, and it
+    // must never land between the two saves below and settle one player twice.
+    const white = this.white;
+    const black = this.black;
+    const rated = this.rated;
+    const times = this.timePayload();
+    let whiteStats = { persisted: false, rated: false };
+    let blackStats = { persisted: false, rated: false };
+    if (rated) {
+      whiteStats = await settlePlayer(white, black?.rating || 1200, outcomeFor('white', winner));
+      blackStats = await settlePlayer(black, white?.rating || 1200, outcomeFor('black', winner));
+    }
     const base = {
       type: 'game_over',
       reason,
       winner,
       authoritative: true,
-      ...this.timePayload(),
+      rated,
+      ...times,
     };
-    this.send(this.white, { ...base, ...whiteStats });
-    this.send(this.black, { ...base, ...blackStats });
+    this.send(white, { ...base, ...whiteStats });
+    this.send(black, { ...base, ...blackStats });
   }
 
   resetForRematch() {
@@ -1176,21 +1190,37 @@ class Room {
   }
 }
 
+// Rated games change rating, wins and coins. Both seats must belong to
+// accounts that signed in with a phone number: free guest accounts can be
+// made without limit, so a game with a guest in it would let one player farm
+// rating and coins by beating throwaway guests. Guests still play, unrated.
+function isRatedPairing(white, black) {
+  if (!white?.userId || !black?.userId) return false;
+  if (white.isGuest || black.isGuest) return false;
+  return white.userId !== black.userId;
+}
+
 function outcomeFor(color, winner) {
   if (!winner) return 'draw';
   return winner === color ? 'win' : 'loss';
 }
 
+// Tests only: slows each save down so a test can land a rematch mid-save.
+const SETTLE_TEST_DELAY_MS = process.env.NODE_ENV === 'test'
+  ? Math.max(0, Number(process.env.SETTLE_TEST_DELAY_MS) || 0)
+  : 0;
+
 async function settlePlayer(player, opponentRating, outcome) {
-  if (!player?.userId) return { persisted: false };
+  if (!player?.userId) return { persisted: false, rated: false };
+  if (SETTLE_TEST_DELAY_MS) await new Promise((resolve) => setTimeout(resolve, SETTLE_TEST_DELAY_MS));
   const user = await findUserById(player.userId);
-  if (!user) return { persisted: false };
+  if (!user) return { persisted: false, rated: false };
   const score = outcome === 'win' ? 1 : outcome === 'draw' ? 0.5 : 0;
   const delta = eloDelta(user.rating || 1200, opponentRating || 1200, score);
   applyMatch(user, outcome, delta);
   await saveUser(user);
   player.rating = user.rating;
-  return { persisted: true, ratingDelta: delta, ...publicUser(user) };
+  return { persisted: true, rated: true, ratingDelta: delta, ...publicUser(user) };
 }
 
 function generateRoomCode() {
@@ -1215,6 +1245,7 @@ function seatPlayer(ws, name, user, timeControl) {
     ws,
     name,
     userId: user?.id || null,
+    isGuest: !user || !!user.isGuest,
     rating: user?.rating || 1200,
     timeMs: timeControl * 1000,
     timeAtTurnStartMs: timeControl * 1000,
@@ -1536,6 +1567,11 @@ wss.on('connection', (ws) => {
         const room = socket.currentRoom;
         if (!room || !room.isGameOver) return;
         if (!room.rematchFrom || room.rematchFrom === socket.playerColor) return;
+        // Wait until the last game's result is saved before the seats swap.
+        await room.settlePromise;
+        if (socket.currentRoom !== room || !room.isGameOver) return;
+        if (!room.rematchFrom || room.rematchFrom === socket.playerColor) return;
+        if (!room.white || !room.black) return;
         room.resetForRematch();
         break;
       }

@@ -133,8 +133,15 @@ void main() {
       expect(find.text('Code sent by SMS'), findsOneWidget);
       expect(find.textContaining('1234'), findsNothing);
 
+      // After the code is sent, a new player picks a name and avatar too.
+      expect(find.text('Your Name and Avatar'), findsOneWidget);
+      final otpField = find.widgetWithText(TextField, '••••••');
+      final nameField = find.widgetWithText(TextField, 'e.g. RoyalKnight');
+      await tester.enterText(nameField, 'Atlas');
+      await tester.pumpAndSettle();
+
       // A wrong code does not sign in.
-      await tester.enterText(find.byType(TextField).last, '111111');
+      await tester.enterText(otpField, '111111');
       final verifyButton = find.text('VERIFY & PLAY NOW');
       await tester.ensureVisible(verifyButton);
       await tester.tap(verifyButton);
@@ -142,7 +149,7 @@ void main() {
       expect(AuthService().isLoggedIn, isFalse);
 
       // The texted code does.
-      await tester.enterText(find.byType(TextField).last, '482913');
+      await tester.enterText(otpField, '482913');
       await tester.ensureVisible(verifyButton);
       await tester.tap(verifyButton);
       await tester.pumpAndSettle();
@@ -152,6 +159,7 @@ void main() {
       expect(AuthService().isLoggedIn, isTrue);
       expect(AuthService().authToken, 'a' * 64);
       expect(AuthService().currentUser.phoneNumber, '+91 99999 88888');
+      expect(AuthService().currentUser.name, 'Atlas');
       expect(find.text('BATTLE NOW'), findsOneWidget);
     });
   });
