@@ -310,6 +310,90 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
     );
   }
 
+  Widget _buildNicknameField() {
+    return TextField(
+      controller: _nicknameCtrl,
+      maxLength: 20,
+      textInputAction: TextInputAction.done,
+      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+      decoration: InputDecoration(
+        counterText: '',
+        hintText: 'e.g. RoyalKnight',
+        hintStyle: const TextStyle(color: Colors.white38),
+        prefixIcon: const Icon(Icons.shield_outlined, color: Color(0xFFFFD700), size: 20),
+        suffixIcon: IconButton(
+          icon: const Icon(Icons.casino_outlined, color: Color(0xFFFFD700), size: 22),
+          tooltip: 'Randomize Name',
+          onPressed: _rollRandomName,
+        ),
+        filled: true,
+        fillColor: const Color(0xFF0A0F18),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFF2B3A52)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFF2B3A52)),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: Color(0xFFFFD700), width: 1.5),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAvatarPicker() {
+    return Row(
+      children: _guestAvatars.map((item) {
+        final isSelected = _selectedAvatar == item['avatar'];
+        return Expanded(
+          child: Semantics(
+            button: true,
+            selected: isSelected,
+            label: '${item['label']} avatar',
+            excludeSemantics: true,
+            child: GestureDetector(
+            onTap: () => setState(() => _selectedAvatar = item['avatar']!),
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 4),
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? const Color(0xFFFF9500).withValues(alpha: 0.15)
+                    : const Color(0xFF0A0F18),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isSelected ? const Color(0xFFFFD700) : const Color(0xFF253349),
+                  width: isSelected ? 2 : 1,
+                ),
+              ),
+              child: Column(
+                children: [
+                  Text(item['avatar']!, style: const TextStyle(fontSize: 26)),
+                  const SizedBox(height: 3),
+                  Text(
+                    item['label']!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isSelected ? const Color(0xFFFFD700) : Colors.white60,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+
   Widget _buildGuestSetupView() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -323,38 +407,7 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
           ),
         ),
         const SizedBox(height: 6),
-        TextField(
-          controller: _nicknameCtrl,
-          maxLength: 20,
-          textInputAction: TextInputAction.done,
-          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-          decoration: InputDecoration(
-            counterText: '',
-            hintText: 'e.g. RoyalKnight',
-            hintStyle: const TextStyle(color: Colors.white38),
-            prefixIcon: const Icon(Icons.shield_outlined, color: Color(0xFFFFD700), size: 20),
-            suffixIcon: IconButton(
-              icon: const Icon(Icons.casino_outlined, color: Color(0xFFFFD700), size: 22),
-              tooltip: 'Randomize Name',
-              onPressed: _rollRandomName,
-            ),
-            filled: true,
-            fillColor: const Color(0xFF0A0F18),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: Color(0xFF2B3A52)),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: Color(0xFF2B3A52)),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: Color(0xFFFFD700), width: 1.5),
-            ),
-          ),
-        ),
+        _buildNicknameField(),
         const SizedBox(height: 18),
 
         const Text(
@@ -367,52 +420,7 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
         ),
         const SizedBox(height: 10),
 
-        Row(
-          children: _guestAvatars.map((item) {
-            final isSelected = _selectedAvatar == item['avatar'];
-            return Expanded(
-              child: Semantics(
-                button: true,
-                selected: isSelected,
-                label: '${item['label']} avatar',
-                excludeSemantics: true,
-                child: GestureDetector(
-                onTap: () => setState(() => _selectedAvatar = item['avatar']!),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 4),
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? const Color(0xFFFF9500).withValues(alpha: 0.15)
-                        : const Color(0xFF0A0F18),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(
-                      color: isSelected ? const Color(0xFFFFD700) : const Color(0xFF253349),
-                      width: isSelected ? 2 : 1,
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      Text(item['avatar']!, style: const TextStyle(fontSize: 26)),
-                      const SizedBox(height: 3),
-                      Text(
-                        item['label']!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: isSelected ? const Color(0xFFFFD700) : Colors.white60,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              ),
-            );
-          }).toList(),
-        ),
+        _buildAvatarPicker(),
         const SizedBox(height: 18),
 
         // Welcome Bonus Banner
@@ -603,6 +611,27 @@ class _WelcomeGatewayScreenState extends State<WelcomeGatewayScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 16),
+
+          // New phone accounts start with this name and avatar. A number
+          // that already has an account keeps its own.
+          const Text(
+            'Your Name and Avatar',
+            style: TextStyle(
+              color: Colors.white70,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 2),
+          const Text(
+            'Used if this number is new. If you already have an account, it keeps its name.',
+            style: TextStyle(color: Colors.white54, fontSize: 11),
+          ),
+          const SizedBox(height: 6),
+          _buildNicknameField(),
+          const SizedBox(height: 10),
+          _buildAvatarPicker(),
           const SizedBox(height: 14),
 
           ClashButton(

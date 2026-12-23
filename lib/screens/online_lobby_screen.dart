@@ -3,17 +3,32 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../engine/chess_piece.dart';
-import '../models/online_persona.dart';
+import '../bot/chess_bot.dart';
 import '../multiplayer/multiplayer_client.dart';
 import '../services/auth_service.dart';
 import 'game_screen.dart';
 
+/// How long a quick match looks for a person before offering the computer.
+const Duration kQuickMatchOfferBotAfter = Duration(seconds: 25);
+
+/// A bot level a little below the player's rating, for practice games
+/// offered when nobody is free to play online.
+BotDifficulty practiceDifficultyForRating(int rating) {
+  if (rating < 1550) return BotDifficulty.easy;
+  return BotDifficulty.medium;
+}
+
 class OnlineLobbyScreen extends StatefulWidget {
   final int initialTabIndex;
+
+  /// When set, the lobby starts a quick match on this clock right away
+  /// (used by BATTLE NOW). 0 means untimed.
+  final int? autoQuickMatchSeconds;
 
   const OnlineLobbyScreen({
     super.key,
     this.initialTabIndex = 0,
+    this.autoQuickMatchSeconds,
   });
 
   @override
@@ -32,6 +47,8 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen>
   bool _isWaitingInRoom = false;
   bool _isSearchingQuickMatch = false;
   bool _gameRouteOpen = false;
+  // Set when a quick match has looked for a while with nobody found.
+  bool _noOpponentYet = false;
   Timer? _quickMatchTimeout;
 
   StreamSubscription? _eventSub;
@@ -53,8 +70,16 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen>
     );
     _listenToEvents();
     _client.addListener(_onClientStateChange);
-    // Connect silently in the background
-    _client.connect();
+    final auto = widget.autoQuickMatchSeconds;
+    if (auto != null) {
+      _selectedTimeControl = auto;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _handleQuickMatch();
+      });
+    } else {
+      // Connect silently in the background
+      _client.connect();
+    }
   }
 
   void _onClientStateChange() {
@@ -77,6 +102,7 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen>
         setState(() {
           _isWaitingInRoom = false;
           _isSearchingQuickMatch = false;
+          _noOpponentYet = false;
         });
 
         final yourColorStr = event['yourColor'] as String?;
@@ -140,10 +166,15 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen>
     final ok = await _client.connect();
     if (!ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Unable to reach game server. Please check your connection.'),
+        SnackBar(
+          content: const Text('Unable to reach game server. Please check your connection.'),
           backgroundColor: Colors.redAccent,
           behavior: SnackBarBehavior.floating,
+          action: SnackBarAction(
+            label: 'Play computer',
+            textColor: Colors.white,
+            onPressed: _playComputerInstead,
+          ),
         ),
       );
     }
@@ -160,38 +191,31 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen>
       playerName: AuthService().currentUser.name,
     );
 
-    // If no human opponent found within 3s, pair with realistic person bot
+    // Nobody is ever passed off as a person. If no one turns up for a
+    // while, say so and offer the computer as an unrated practice game.
     _quickMatchTimeout?.cancel();
-    _quickMatchTimeout = Timer(const Duration(seconds: 3), () {
+    setState(() => _noOpponentYet = false);
+    _quickMatchTimeout = Timer(kQuickMatchOfferBotAfter, () {
       if (!mounted || !_isSearchingQuickMatch || _gameRouteOpen) return;
-      _quickMatchTimeout?.cancel();
-      _cancelQuickMatch();
+      setState(() => _noOpponentYet = true);
+    });
+  }
 
-      final user = AuthService().currentUser;
-      final persona = OnlinePersona.generateForPlayerRating(user.rating);
-      final hostColor = Random().nextBool() ? PieceColor.white : PieceColor.black;
-
-      _gameRouteOpen = true;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (ctx) => GameScreen(
-            mode: GameMode.online,
-            isSimulatedOnline: true,
-            playerColor: hostColor,
-            botDifficulty: persona.difficulty,
-            initialTimeSeconds: _selectedTimeControl,
-            whitePlayerName: hostColor == PieceColor.white
-                ? '${user.name} (${user.rating})'
-                : persona.displayNameWithRating,
-            blackPlayerName: hostColor == PieceColor.black
-                ? '${user.name} (${user.rating})'
-                : persona.displayNameWithRating,
-            opponentRating: persona.rating,
-          ),
+  void _playComputerInstead() {
+    _cancelQuickMatch();
+    final user = AuthService().currentUser;
+    final color = Random().nextBool() ? PieceColor.white : PieceColor.black;
+    _gameRouteOpen = true;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (ctx) => GameScreen(
+          mode: GameMode.vsBot,
+          playerColor: color,
+          botDifficulty: practiceDifficultyForRating(user.rating),
         ),
-      ).then((_) {
-        if (mounted) setState(() => _gameRouteOpen = false);
-      });
+      ),
+    ).then((_) {
+      if (mounted) setState(() => _gameRouteOpen = false);
     });
   }
 
@@ -199,7 +223,10 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen>
     _quickMatchTimeout?.cancel();
     _client.disconnect();
     _client.connect();
-    setState(() => _isSearchingQuickMatch = false);
+    setState(() {
+      _isSearchingQuickMatch = false;
+      _noOpponentYet = false;
+    });
   }
 
   Future<void> _handleCreateRoom() async {
@@ -352,6 +379,17 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen>
             ),
           ),
 
+          if (!AuthService().isLoggedIn)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              color: const Color(0xFF2A2416),
+              child: const Text(
+                'Guest games are unrated. Sign in with your phone number to play rated games.',
+                style: TextStyle(color: Color(0xFFF7B731), fontSize: 12),
+              ),
+            ),
+
           // Main Tabs Area
           Expanded(
             child: TabBarView(
@@ -466,9 +504,30 @@ class _OnlineLobbyScreenState extends State<OnlineLobbyScreen>
               ),
               const SizedBox(height: 8),
               const Text(
-                'Matching you with a player of similar rating',
+                'You play the next person who picks the same clock',
+                textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.white60, fontSize: 13),
               ),
+              if (_noOpponentYet) ...[
+                const SizedBox(height: 20),
+                const Text(
+                  'Nobody is free on this clock right now. You can keep waiting, '
+                  'or play the computer for practice. Games against the computer are unrated.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white70, fontSize: 13),
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton.icon(
+                  onPressed: _playComputerInstead,
+                  icon: const Icon(Icons.smart_toy_outlined),
+                  label: const Text('Play the computer'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF45AAF2),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  ),
+                ),
+              ],
               const SizedBox(height: 32),
               OutlinedButton.icon(
                 onPressed: _cancelQuickMatch,

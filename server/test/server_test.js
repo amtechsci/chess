@@ -16,6 +16,7 @@ const serverProc = spawn('node', ['server.js'], {
     OTP_RESEND_MS: '0',
     OTP_WEBHOOK_URL: '',
     NODE_ENV: 'test',
+    SETTLE_TEST_DELAY_MS: '150',
   },
 });
 
@@ -67,6 +68,18 @@ function post(path, body, token) {
     req.on('error', reject);
     req.write(data);
     req.end();
+  });
+}
+
+function get(path) {
+  return new Promise((resolve, reject) => {
+    http.get({ hostname: '127.0.0.1', port: PORT, path }, (res) => {
+      let raw = '';
+      res.on('data', (chunk) => {
+        raw += chunk;
+      });
+      res.on('end', () => resolve({ status: res.statusCode, body: raw ? JSON.parse(raw) : {} }));
+    }).on('error', reject);
   });
 }
 
@@ -337,15 +350,102 @@ async function runTest() {
   assert.strictEqual(whiteOver.type, 'game_over');
   assert.strictEqual(whiteOver.reason, 'resignation');
   assert.strictEqual(whiteOver.winner, 'white');
-  assert.strictEqual(whiteOver.persisted, true);
+  assert.strictEqual(startWhite.rated, false);
+  assert.strictEqual(whiteOver.rated, false);
+  assert.strictEqual(whiteOver.persisted, false);
   assert.strictEqual(blackOver.persisted, false);
-  assert.strictEqual(whiteOver.wins, 1);
-  assert.ok(whiteOver.ratingDelta > 0);
-  assert.strictEqual(whiteOver.rating, 1200 + whiteOver.ratingDelta);
-  console.log('✓ Resignation ends the game once, and only the signed-in player is rated');
+  const adaAfterAnon = await get(`/api/user/profile/${login.body.user.id}`);
+  assert.strictEqual(adaAfterAnon.body.user.wins, 0);
+  assert.strictEqual(adaAfterAnon.body.user.rating, 1200);
+  console.log('✓ Resignation ends the game once, and a game against a player with no account is unrated');
 
   white.ws.close();
   black.ws.close();
+
+  {
+    // A free guest account can be made without limit, so beating one must
+    // not pay rating or coins.
+    const guestAuth = await post('/api/auth/guest', { nickname: 'Throwaway' });
+    assert.strictEqual(guestAuth.status, 200);
+    const guestToken = guestAuth.body.token;
+    const adaBefore = (await get(`/api/user/profile/${login.body.user.id}`)).body.user;
+
+    const a = await openSocket();
+    const g = await openSocket();
+    a.ws.send(JSON.stringify({ type: 'create_room', timeControl: 60, colorPreference: 'white', token }));
+    const room = await a.inbox.next();
+    g.ws.send(JSON.stringify({ type: 'join_room', roomCode: room.roomCode, token: guestToken }));
+    const [aStart, gStart] = await Promise.all([a.inbox.next(), g.inbox.next()]);
+    assert.strictEqual(aStart.rated, false);
+    assert.strictEqual(gStart.rated, false);
+    g.ws.send(JSON.stringify({ type: 'resign' }));
+    const [aOver, gOver] = await Promise.all([a.inbox.next(), g.inbox.next()]);
+    assert.strictEqual(aOver.winner, 'white');
+    assert.strictEqual(aOver.rated, false);
+    assert.strictEqual(aOver.persisted, false);
+    assert.strictEqual(gOver.persisted, false);
+    const adaAfter = (await get(`/api/user/profile/${login.body.user.id}`)).body.user;
+    assert.strictEqual(adaAfter.wins, adaBefore.wins);
+    assert.strictEqual(adaAfter.coins, adaBefore.coins);
+    assert.strictEqual(adaAfter.rating, adaBefore.rating);
+    console.log('✓ Beating a guest account is unrated and pays no coins');
+    a.ws.close();
+    g.ws.close();
+  }
+
+  {
+    // Two phone accounts play a rated game. A rematch is accepted while the
+    // result is still being saved: each player must be settled exactly once.
+    const bobSent = await post('/api/auth/otp/request', { phoneNumber: '555888' });
+    const bobLogin = await post('/api/auth/login', { phoneNumber: '555888', otp: bobSent.body.devCode, name: 'Bob' });
+    const bobToken = bobLogin.body.token;
+    const bobId = bobLogin.body.user.id;
+    const adaId = login.body.user.id;
+    const adaBefore = (await get(`/api/user/profile/${adaId}`)).body.user;
+    const bobBefore = (await get(`/api/user/profile/${bobId}`)).body.user;
+
+    const a = await openSocket();
+    const b = await openSocket();
+    a.ws.send(JSON.stringify({ type: 'create_room', timeControl: 60, colorPreference: 'white', token }));
+    const room = await a.inbox.next();
+    b.ws.send(JSON.stringify({ type: 'join_room', roomCode: room.roomCode, token: bobToken }));
+    const [aStart] = await Promise.all([a.inbox.next(), b.inbox.next()]);
+    assert.strictEqual(aStart.rated, true);
+
+    // Bob resigns, and the rematch is asked for and accepted while the
+    // result is still being saved (each save takes 150ms in tests).
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    b.ws.send(JSON.stringify({ type: 'resign' }));
+    await pause(40);
+    a.ws.send(JSON.stringify({ type: 'rematch_request' }));
+    const asked = await b.inbox.next();
+    assert.strictEqual(asked.type, 'rematch_requested');
+    b.ws.send(JSON.stringify({ type: 'rematch_accept' }));
+
+    const aOver = await a.inbox.next();
+    const bOver = await b.inbox.next();
+    assert.strictEqual(aOver.type, 'game_over');
+    assert.strictEqual(bOver.type, 'game_over');
+    assert.strictEqual(aOver.rated, true);
+    assert.strictEqual(aOver.persisted, true);
+    assert.strictEqual(bOver.persisted, true);
+    const [aNext, bNext] = await Promise.all([a.inbox.next(), b.inbox.next()]);
+    assert.strictEqual(aNext.type, 'game_start');
+    assert.strictEqual(bNext.type, 'game_start');
+    assert.strictEqual(aNext.yourColor, 'black');
+
+    const adaAfter = (await get(`/api/user/profile/${adaId}`)).body.user;
+    const bobAfter = (await get(`/api/user/profile/${bobId}`)).body.user;
+    assert.strictEqual(adaAfter.wins, adaBefore.wins + 1);
+    assert.strictEqual(adaAfter.losses, adaBefore.losses);
+    assert.strictEqual(adaAfter.coins, adaBefore.coins + 100);
+    assert.strictEqual(bobAfter.losses, bobBefore.losses + 1);
+    assert.strictEqual(bobAfter.wins, bobBefore.wins);
+    assert.strictEqual(bobAfter.coins, bobBefore.coins + 10);
+    console.log('✓ Two phone accounts play rated, and a quick rematch settles each player once');
+    a.ws.close();
+    b.ws.close();
+  }
 
   const host = await openSocket();
   const guest = await openSocket();
